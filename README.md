@@ -50,6 +50,34 @@ ssh -L 3210:127.0.0.1:3210 deploy@your-host
 
 Start the app on that host, then open http://127.0.0.1:3210 on your workstation. For the native Node app, a connection profile targeting `127.0.0.1` connects the app to that same host. For Compose, use `host.docker.internal`.
 
+## Walkthrough
+
+These screenshots use a sample SSH host and container.
+
+### Add and connect to a host
+
+Unlock the vault and click **Add host** in the sidebar. Enter your SSH details or use **Import JSON** or **Import key file**. Click **Save host**, then select it from the sidebar to connect. Verify the host fingerprint before trusting it.
+
+![The Add host page with a sample address, SSH settings, and the Save host button](docs/images/add-host.jpg)
+
+### Choose a deployment directory
+
+In **Deploy files**, select a running Docker container and click **Browse…** beside **Project directory**. Expand the branches, select the destination, and click **Use this directory**.
+
+![The expanded container directory tree with /var/www/html/public selected](docs/images/directory-picker.jpg)
+
+### Review and deploy
+
+Click **Choose files** or **Choose folder**, then click **Review deployment**. Check the container and path. After enabling maintenance mode and pausing application writes, acknowledge the prompt and click **Proceed**.
+
+![The Back up and deploy dialog showing the selected container, destination, and maintenance acknowledgement](docs/images/review-deployment.jpg)
+
+### Check the result and manage backups
+
+In **Deployment history**, click **Refresh history** to check the result. Use **Download backup** to save the archive or **Roll back** to restore the previous release. **Delete record…** appears on eligible older records and removes the history entry while preserving the remote backup.
+
+![Deployment history showing status, backup download, rollback, and deletion controls on example releases](docs/images/deployment-history.jpg)
+
 ## Import credentials
 
 The **Add host** page imports an OpenSSH/PEM private key file or a JSON object. Review the form, then save it to encrypt it. Replace the placeholder values below when importing locally.
