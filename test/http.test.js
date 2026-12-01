@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import {unseal} from '../lib/security.js';
 test('local API protects origins, sessions and encrypted credentials across restart',async()=>{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'dockport-test-'));
   const socket=net.createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));
@@ -24,5 +25,25 @@ test('local API protects origins, sessions and encrypted credentials across rest
     await stop();await start();res=await fetch(url+'bootstrap');const cookie2=res.headers.get('set-cookie').split(';')[0];assert.equal((await res.json()).unlocked,false);
     res=await fetch(url+'unlock',{method:'POST',headers:{...headers,cookie:cookie2},body:JSON.stringify({passphrase:'unique test vault passphrase'})});assert.equal(res.status,200);
     res=await fetch(url+'profiles',{headers:{cookie:cookie2}});assert.equal((await res.json())[0].name,'Test');
+    const editHeaders={...headers,cookie:cookie2};
+    const edit=(id,body)=>fetch(url+'profiles/'+id,{method:'PATCH',headers:editHeaders,body:JSON.stringify(body)});
+    const readVault=async()=>unseal(await fs.readFile(path.join(temp,'vault.json'),'utf8'),'unique test vault passphrase');
+    const {id}=list[0];
+    res=await edit(id,{name:'Renamed',host:'localhost',username:'deploy',port:22});
+    assert.deepEqual(await res.json(),{id,connected:null});
+    assert.equal((await readVault()).profiles[0].password,'secret-credential');
+    res=await edit(id,{name:'Moved',host:'localhost',username:'deploy',port:2222});
+    assert.equal(res.status,200);
+    const moved=await res.json();
+    assert.notEqual(moved.id,id);
+    assert.equal((await readVault()).profiles[0].password,'');
+    res=await edit(moved.id,{name:'Moved',host:'localhost',username:'deploy',port:2222,password:'temporary replacement'});
+    assert.equal(res.status,200);
+    res=await edit(moved.id,{name:'Moved',host:'localhost',username:'deploy',port:2222,password:''});
+    assert.equal(res.status,200);
+    assert.equal((await readVault()).profiles[0].password,'');
+    res=await fetch(url+'profiles/'+moved.id,{method:'DELETE',headers:editHeaders});
+    assert.equal(res.status,200);
+    assert.deepEqual((await readVault()).profiles,[]);
   }finally{await stop();await fs.rm(temp,{recursive:true,force:true});}
 });

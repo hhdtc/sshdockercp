@@ -249,66 +249,92 @@ p {
   color: var(--muted);
   font-size: 13px;
 }
-.host-item {
-  width: 100%;
+.host-entry {
   display: grid;
-  grid-template-columns: 29px minmax(0, 1fr) 8px;
-  align-items: start;
-  gap: 10px;
-  padding: 13px 11px;
-  min-height: 75px;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  transition:
+    background var(--transition),
+    border-color var(--transition);
+}
+.host-entry:hover {
+  background: var(--surface);
+}
+.host-entry.selected {
+  background: #172f31;
+  border-color: #2f5f51;
+}
+.host-entry.pending {
+  background: var(--surface-raised);
+  border-color: var(--focus);
+}
+.host-item {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 8px 4px 8px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.host-settings {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  min-width: 44px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
-  text-align: left;
 }
-.host-item:hover {
-  background: var(--surface);
+.host-settings .icon {
+  width: 16px;
+  height: 16px;
 }
-.host-item.selected {
-  background: #172f31;
-  border-color: #2f5f51;
+.host-entry :is(.host-item, .host-settings):focus-visible {
+  outline-offset: -2px;
+}
+.host-settings:hover,
+.host-settings[aria-current="page"],
+.add-host.selected {
   color: var(--ink);
-}
-.host-item.pending {
   background: var(--surface-raised);
-  border-color: var(--focus);
-}
-.host-item > .icon {
-  width: 20px;
-  height: 20px;
-  margin-top: 3px;
-}
-.host-item.selected > .icon {
-  color: var(--accent);
+  border-color: var(--line);
 }
 .host-item .host-name {
-  display: block;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
-  overflow-wrap: anywhere;
-  color: var(--ink);
 }
 .host-item .host-address {
-  display: block;
   font: 11px/1.6 var(--mono);
   color: var(--muted);
-  overflow-wrap: anywhere;
-  margin-top: 4px;
+}
+.host-item :is(.host-name, .host-address) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .host-item .host-state {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
-  margin-top: 4px;
+  line-height: 1.4;
   color: var(--muted);
 }
-.host-item.selected .host-state {
+.host-item .host-state.online {
   color: var(--accent);
-}
-.host-item > .dot {
-  margin-top: 8px;
 }
 .add-host {
   display: flex;
@@ -778,6 +804,11 @@ input[type="checkbox"] {
 .input-with-icon {
   position: relative;
 }
+.destination-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
 .input-with-icon > .icon {
   position: absolute;
   left: 13px;
@@ -1144,8 +1175,9 @@ input[type="checkbox"] {
   max-width: 600px;
 }
 .history-row .button-row {
-  flex: none;
+  flex: 0 1 360px;
   justify-content: start;
+  align-content: start;
 }
 .history-row .secondary {
   font-size: 11px;
@@ -1157,6 +1189,29 @@ input[type="checkbox"] {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(250px, 1fr);
   gap: 24px;
+  align-items: start;
+}
+.host-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.credential-clear.check-label {
+  margin: 8px 0 12px;
+  min-height: 32px;
+  align-items: center;
+}
+.credential-clear input {
+  margin: 0;
+}
+.host-delete-card p {
+  margin: 8px 0 16px;
+}
+.danger-button {
+  color: var(--danger);
+}
+:is(#delete-host-dialog, #delete-record-dialog) .button-row {
+  margin-top: 20px;
 }
 .two-col {
   display: grid;
@@ -1179,39 +1234,8 @@ input[type="checkbox"] {
   font-size: 11px;
   padding: 6px 9px;
 }
-.profile-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 17px 0;
-  border-bottom: 1px solid var(--line);
-}
-.profile-row:first-child {
-  padding-top: 0;
-}
-.profile-row:last-child {
-  border: 0;
-  padding-bottom: 0;
-}
-.profile-row > div {
-  min-width: 0;
-}
-.profile-row h4 {
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.profile-row p {
-  font: 10px/1.7 var(--mono);
-  margin-top: 7px;
-  overflow-wrap: anywhere;
-}
-.profile-row .secondary {
-  font-size: 11px;
-  flex: none;
-}
 .import-help {
-  margin-top: 20px;
+  margin: 0;
 }
 .import-help > .icon {
   margin-bottom: 14px;
@@ -1415,6 +1439,108 @@ dialog .note-card p {
 dialog .button-row {
   justify-content: end;
 }
+#destination-dialog {
+  max-width: 620px;
+}
+#directory-context {
+  overflow-wrap: anywhere;
+}
+#directory-tree {
+  max-height: min(44dvh, 26rem);
+  overflow: auto;
+  margin: 16px 0 12px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  list-style: none;
+}
+.directory-tree-entry > [role="group"] {
+  list-style: none;
+  margin: 0 0 0 12px;
+  padding: 0 0 0 7px;
+  border-inline-start: 1px solid var(--line);
+}
+.directory-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline-end: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.directory-row:hover {
+  background: var(--surface);
+}
+.directory-tree-entry[aria-selected="true"] > .directory-row {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.directory-tree-entry:focus-visible {
+  outline: none;
+}
+.directory-tree-entry:focus-visible > .directory-row {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.directory-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  align-self: stretch;
+  color: var(--muted);
+}
+.directory-toggle .icon,
+.directory-row > .icon {
+  width: 16px;
+  height: 16px;
+}
+.directory-row > .icon {
+  color: var(--accent);
+}
+.directory-tree-entry[aria-expanded="true"]
+  > .directory-row
+  .directory-toggle
+  .icon {
+  transform: rotate(90deg);
+}
+.directory-tree-entry:not([aria-expanded]) > .directory-row .directory-toggle {
+  visibility: hidden;
+}
+.directory-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.directory-branch-status {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: end;
+}
+.directory-selection {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#destination-dialog .directory-selection-label {
+  font-size: 12px;
+}
+#directory-path {
+  display: block;
+  font: 13px/1.6 var(--mono);
+  overflow-wrap: anywhere;
+}
+#destination-dialog #directory-status {
+  color: var(--warning);
+  font-size: 12px;
+  margin-top: 4px;
+}
+#destination-dialog .button-row {
+  margin-top: 16px;
+}
 .check-label {
   display: flex;
   align-items: start;
@@ -1587,6 +1713,9 @@ dialog .button-row {
   .history-row {
     flex-direction: column;
   }
+  .history-row .button-row {
+    flex: auto;
+  }
   .deploy-footer {
     flex-direction: column;
     align-items: stretch;
@@ -1645,30 +1774,6 @@ dialog .button-row {
     grid-template-columns: 1fr 1fr;
     gap: 7px;
     min-height: 0;
-  }
-  .host-item {
-    background: var(--input);
-    padding: 11px 10px;
-    min-height: 72px;
-    grid-template-columns: 20px minmax(0, 1fr) 6px;
-    gap: 7px;
-  }
-  .host-item .host-address {
-    font-size: 10px;
-  }
-  .host-item .host-name {
-    font-size: 12px;
-  }
-  .host-item > .icon {
-    width: 17px;
-    height: 17px;
-  }
-  .host-item .host-state {
-    font-size: 10px;
-  }
-  .host-item > .dot {
-    width: 5px;
-    height: 5px;
   }
   .sidebar-empty {
     padding: 8px 0;
@@ -1860,9 +1965,6 @@ dialog .button-row {
   .path-bar label {
     order: 1;
   }
-  .profile-row .secondary {
-    padding: 8px 10px;
-  }
   .vault-panel {
     margin: 10px auto 25px;
     padding: 28px 23px;
@@ -1887,13 +1989,12 @@ dialog .button-row {
     font-size: 12px;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 520px) {
   .host-list {
     grid-template-columns: 1fr;
   }
-  .host-item {
-    min-height: 66px;
-  }
+}
+@media (max-width: 380px) {
   .workspace-tabs {
     gap: 17px;
   }

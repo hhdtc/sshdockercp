@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!server.js
+!lib/
+!lib/*.js
+!public/
+!public/*.js
+!public/*.html
+!public/*.css
+!public/*.svg
+!public/fonts/
+!public/fonts/*.woff2
+!public/fonts/*-OFL.txt

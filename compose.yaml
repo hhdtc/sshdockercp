@@ -1,0 +1,13 @@
+services:
+  sshdockercp:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:${SSHDOCKERCP_PORT:-3210}:3210"
+    volumes:
+      - vault:/var/lib/sshdockercp
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  vault:

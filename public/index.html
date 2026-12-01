@@ -113,7 +113,11 @@
           </div>
         </section>
         <div id="workspace" hidden>
-          <section class="host-heading" aria-label="Current host">
+          <section
+            id="host-heading"
+            class="host-heading"
+            aria-label="Current host"
+          >
             <div class="host-heading-info">
               <div class="host-heading-icon">
                 <svg class="icon" aria-hidden="true">
@@ -135,7 +139,11 @@
               ><span id="connection-label">Not connected</span>
             </div>
           </section>
-          <nav class="workspace-tabs" aria-label="Host workspace views">
+          <nav
+            id="workspace-tabs"
+            class="workspace-tabs"
+            aria-label="Host workspace views"
+          >
             <button
               class="workspace-tab selected"
               data-tab="deploy"
@@ -151,7 +159,7 @@
             ><button class="workspace-tab" data-tab="hosts">
               <svg class="icon" aria-hidden="true">
                 <use href="/icons.svg#settings" /></svg
-              >Connections
+              >Connection
             </button>
           </nav>
           <section id="tab-deploy">
@@ -217,16 +225,27 @@
                         Connect a host to load containers
                       </option></select
                     ><label for="destination">Project directory</label>
-                    <div class="input-with-icon">
-                      <svg class="icon" aria-hidden="true">
-                        <use href="/icons.svg#folder" /></svg
-                      ><input
-                        id="destination"
-                        required
-                        value="/var/www/html"
-                        placeholder="/var/www/html"
-                        spellcheck="false"
-                      />
+                    <div class="destination-picker">
+                      <div class="input-with-icon">
+                        <svg class="icon" aria-hidden="true">
+                          <use href="/icons.svg#folder" />
+                        </svg>
+                        <input
+                          id="destination"
+                          required
+                          value="/var/www/html"
+                          placeholder="/var/www/html"
+                          spellcheck="false"
+                        />
+                      </div>
+                      <button
+                        id="browse-destination"
+                        class="secondary"
+                        type="button"
+                        disabled
+                      >
+                        Browse…
+                      </button>
                     </div>
                     <p class="help">
                       Remembered for this host and container. Mounted
@@ -435,129 +454,177 @@
           <section id="tab-hosts" hidden>
             <div class="page-heading">
               <div>
-                <h2>Connections</h2>
+                <h2 id="connection-heading" tabindex="-1">Connection</h2>
+                <p>Edit the SSH settings for this host.</p>
+              </div>
+              <button id="connect-selected" class="secondary" type="button">
+                Connect
+              </button>
+            </div>
+            <div class="hosts-grid">
+              <div id="edit-host-form-slot"></div>
+              <section class="card host-delete-card">
+                <h3>Delete host</h3>
                 <p>
-                  Add a host to your workspace. Credentials are encrypted with
-                  your vault passphrase.
+                  Remove this connection and its saved credentials from the
+                  vault. Files and backups on the remote host stay in place.
+                </p>
+                <button
+                  id="delete-host"
+                  class="secondary danger-button"
+                  type="button"
+                >
+                  Delete host…
+                </button>
+              </section>
+            </div>
+          </section>
+          <section id="tab-add-host" hidden>
+            <div class="page-heading">
+              <div>
+                <h1>Add host</h1>
+                <p>
+                  Enter or import SSH settings to save a host in your vault.
                 </p>
               </div>
             </div>
             <div class="hosts-grid">
-              <section class="card">
-                <div class="card-heading">
-                  <h3>Add a host</h3>
-                  <label class="file-button" for="import-profile"
-                    ><svg class="icon" aria-hidden="true">
-                      <use href="/icons.svg#upload" /></svg
-                    >Import JSON</label
-                  ><input
-                    type="file"
-                    id="import-profile"
-                    accept=".json"
-                    class="visually-hidden"
-                  />
-                </div>
-                <form id="host-form">
-                  <label for="host-name">Connection name</label
-                  ><input id="host-name" placeholder="e.g. Production PHP" />
-                  <div class="two-col">
-                    <div>
-                      <label for="host">Host / IP address</label
-                      ><input
-                        id="host"
-                        required
-                        placeholder="server.example.com"
-                      />
-                    </div>
-                    <div>
-                      <label for="port">SSH port</label
-                      ><input
-                        id="port"
-                        type="number"
-                        min="1"
-                        max="65535"
-                        value="22"
-                        required
-                      />
-                    </div>
-                  </div>
-                  <label for="username">Username</label
-                  ><input
-                    id="username"
-                    required
-                    autocomplete="username"
-                    placeholder="deploy"
-                  /><label for="password">SSH password</label
-                  ><input
-                    id="password"
-                    type="password"
-                    autocomplete="new-password"
-                    placeholder="Optional when using a private key"
-                  />
-                  <div class="label-row">
-                    <label for="private-key">Private key</label
-                    ><label class="file-button small" for="key-file"
-                      >Import key file</label
-                    ><input id="key-file" type="file" class="visually-hidden" />
-                  </div>
-                  <textarea
-                    id="private-key"
-                    rows="4"
-                    placeholder="Paste an OpenSSH or PEM private key"
-                    spellcheck="false"
-                  ></textarea
-                  ><label for="key-pass">Private key passphrase</label
-                  ><input
-                    id="key-pass"
-                    type="password"
-                    autocomplete="new-password"
-                    placeholder="If the key is encrypted"
-                  /><label for="fingerprint">Trusted SSH fingerprint</label
-                  ><input
-                    id="fingerprint"
-                    placeholder="SHA256:…"
-                    spellcheck="false"
-                  />
-                  <p class="help">
-                    Leave blank to inspect the fingerprint on first connection.
-                    Verify it through a trusted channel before accepting it.
-                  </p>
-                  <button class="primary">
-                    Save encrypted connection<svg
-                      class="icon"
-                      aria-hidden="true"
-                    >
-                      <use href="/icons.svg#arrow" />
-                    </svg>
-                  </button>
-                </form>
-              </section>
-              <div>
-                <section class="card">
+              <div id="add-host-form-slot">
+                <section id="host-form-card" class="card">
                   <div class="card-heading">
-                    <h3>Saved connections</h3>
-                    <svg class="icon muted" aria-hidden="true">
-                      <use href="/icons.svg#server" />
-                    </svg>
+                    <h2 id="host-form-title">SSH settings</h2>
+                    <label class="file-button" for="import-profile"
+                      ><svg class="icon" aria-hidden="true">
+                        <use href="/icons.svg#upload" /></svg
+                      >Import JSON</label
+                    ><input
+                      type="file"
+                      id="import-profile"
+                      accept=".json"
+                      class="visually-hidden"
+                    />
                   </div>
-                  <div id="profiles" class="profile-list"></div>
-                </section>
-                <section class="card import-help">
-                  <svg class="icon success" aria-hidden="true">
-                    <use href="/icons.svg#lock" />
-                  </svg>
-                  <h3>Bring your own credentials.</h3>
-                  <p>
-                    Import an OpenSSH key file, or JSON with host, port,
-                    username, password or privateKey, and an optional passphrase
-                    and fingerprint.
-                  </p>
-                  <p>
-                    The import is read by this local app. Review the form, then
-                    save to encrypt it.
-                  </p>
+                  <form id="host-form">
+                    <label for="host-name">Connection name</label
+                    ><input id="host-name" placeholder="e.g. Production PHP" />
+                    <div class="two-col">
+                      <div>
+                        <label for="host">Host / IP address</label
+                        ><input
+                          id="host"
+                          required
+                          placeholder="server.example.com"
+                        />
+                      </div>
+                      <div>
+                        <label for="port">SSH port</label
+                        ><input
+                          id="port"
+                          type="number"
+                          min="1"
+                          max="65535"
+                          value="22"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <label for="username">Username</label
+                    ><input
+                      id="username"
+                      required
+                      autocomplete="username"
+                      placeholder="deploy"
+                    />
+                    <p id="edit-credential-help" class="help" hidden>
+                      Leave credential fields blank to keep them. Changing the
+                      address or port clears saved credentials and starts a new
+                      deployment history for the new endpoint.
+                    </p>
+                    <label for="password">SSH password</label
+                    ><input
+                      id="password"
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder="Optional when using a private key"
+                    />
+                    <label class="check-label credential-clear" hidden
+                      ><input id="clear-host-password" type="checkbox" /> Clear
+                      saved password</label
+                    >
+                    <div class="label-row">
+                      <label for="private-key">Private key</label
+                      ><label class="file-button small" for="key-file"
+                        >Import key file</label
+                      ><input
+                        id="key-file"
+                        type="file"
+                        class="visually-hidden"
+                      />
+                    </div>
+                    <textarea
+                      id="private-key"
+                      rows="4"
+                      placeholder="Paste an OpenSSH or PEM private key"
+                      spellcheck="false"
+                    ></textarea
+                    ><label class="check-label credential-clear" hidden
+                      ><input id="clear-host-key" type="checkbox" /> Clear saved
+                      private key and passphrase</label
+                    >
+                    <label for="key-pass">Private key passphrase</label
+                    ><input
+                      id="key-pass"
+                      type="password"
+                      autocomplete="new-password"
+                      placeholder="If the key is encrypted"
+                    /><label class="check-label credential-clear" hidden
+                      ><input id="clear-host-passphrase" type="checkbox" />
+                      Clear saved key passphrase</label
+                    >
+                    <label for="fingerprint">Trusted SSH fingerprint</label
+                    ><input
+                      id="fingerprint"
+                      placeholder="SHA256:…"
+                      spellcheck="false"
+                    />
+                    <p class="help">
+                      Leave blank to inspect the fingerprint on first
+                      connection. Verify it through a trusted channel before
+                      accepting it.
+                    </p>
+                    <div class="host-form-actions">
+                      <button class="primary" type="submit">
+                        <span id="save-host-label">Save host</span
+                        ><svg class="icon" aria-hidden="true">
+                          <use href="/icons.svg#arrow" />
+                        </svg>
+                      </button>
+                      <button
+                        id="cancel-add-host"
+                        class="secondary"
+                        type="button"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
                 </section>
               </div>
+              <section class="card import-help">
+                <svg class="icon success" aria-hidden="true">
+                  <use href="/icons.svg#lock" />
+                </svg>
+                <h3>Bring your own credentials.</h3>
+                <p>
+                  Import an OpenSSH key file, or JSON with host, port, username,
+                  password or privateKey, and an optional passphrase and
+                  fingerprint.
+                </p>
+                <p>
+                  The import is read by this local app. Review the form, then
+                  save to encrypt it.
+                </p>
+              </section>
             </div>
           </section>
         </div>
@@ -569,6 +636,46 @@
         ><span>SSH · SFTP · Docker</span>
       </footer>
     </div>
+    <dialog id="delete-record-dialog" aria-labelledby="delete-record-title">
+      <h2 id="delete-record-title">Delete deployment record?</h2>
+      <p id="delete-record-detail"></p>
+      <form method="dialog" class="button-row">
+        <button class="secondary" value="cancel" autofocus>Keep record</button>
+        <button class="secondary danger-button" value="delete">
+          Delete record
+        </button>
+      </form>
+    </dialog>
+    <dialog id="delete-host-dialog" aria-labelledby="delete-host-title">
+      <h2 id="delete-host-title">Delete host?</h2>
+      <p id="delete-host-detail"></p>
+      <form method="dialog" class="button-row">
+        <button class="secondary" value="cancel" autofocus>Cancel</button>
+        <button class="secondary danger-button" value="delete">
+          Delete host
+        </button>
+      </form>
+    </dialog>
+    <dialog id="destination-dialog" aria-labelledby="destination-dialog-title">
+      <h2 id="destination-dialog-title">Browse container directories</h2>
+      <p id="directory-context"></p>
+      <ul
+        id="directory-tree"
+        role="tree"
+        aria-label="Container directories"
+      ></ul>
+      <div class="directory-selection">
+        <p class="directory-selection-label">Selected directory</p>
+        <code id="directory-path">Choose a folder</code>
+        <p id="directory-status" role="status" hidden></p>
+      </div>
+      <form method="dialog" class="button-row">
+        <button class="secondary" value="cancel">Cancel</button>
+        <button id="directory-use" class="primary" value="select" disabled>
+          Use this directory
+        </button>
+      </form>
+    </dialog>
     <dialog id="confirm-dialog">
       <form method="dialog">
         <div class="dialog-icon">

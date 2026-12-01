@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {deployScript,rollbackScript} from '../lib/deploy.js';
+import {containerDirectoryCommand} from '../lib/container-directories.js';
 
 test('real Docker: overlay, preserve permissions, retain files, reject stale rollback and restore', {skip:process.env.DOCKPORT_DOCKER_TEST!=='1'},async()=>{
   const run=(...args)=>execFileSync('docker',args,{encoding:'utf8'}).trim();
@@ -23,6 +24,11 @@ test('real Docker: overlay, preserve permissions, retain files, reject stale rol
     assert.equal(run('exec',container,'cat','/var/www/html/index.php'),'updated');
     assert.equal(run('exec',container,'cat','/var/www/html/keep.php'),'keep');
     assert.equal(run('exec',container,'stat','-c','%u:%g:%a','/var/www/html/index.php'),'82:82:640');
+    run('exec',container,'sh','-c',"mkdir /var/www/html/.config '/var/www/html/sub folder'; ln -s /var /var/www/html/link");
+    const browse = directory => execFileSync('/bin/sh', ['-c', containerDirectoryCommand(container, directory)], {encoding:'utf8'});
+    assert.deepEqual(browse('/var/www/html').split('\0').filter(Boolean).sort(), ['./.config', './sub folder']);
+    assert.equal(browse('/var/www/html/sub folder'), '');
+    assert.throws(() => browse('/var/www/html/link'), /symbolic link/);
     assert.equal(run('exec',container,'stat','-c','%u:%g:%a','/var/www/html/new.php'),'82:82:644');
     assert.ok((await fs.stat(temp+'/recovery/backup.tar')).size>0);
     // An unrelated release must not be overwritten by a stale rollback.

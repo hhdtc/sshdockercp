@@ -24,3 +24,27 @@ jobs:
       - run: npm test
         env:
           DOCKPORT_DOCKER_TEST: '1'
+      - name: Test Compose startup and vault persistence
+        shell: bash
+        run: |
+          trap 'docker compose down --volumes' EXIT
+          docker compose config --quiet
+          docker compose up --build --detach
+          endpoint=http://127.0.0.1:3210
+          cookies="$RUNNER_TEMP/sshdockercp-cookies"
+          bootstrap() {
+            curl --fail --silent --show-error --retry 10 --retry-connrefused \
+              --cookie-jar "$cookies" "$endpoint/api/bootstrap"
+          }
+          unlock() {
+            curl --fail --silent --show-error --cookie "$cookies" \
+              -H 'X-DockPort: 1' -H 'Content-Type: application/json' \
+              --data '{"passphrase":"disposable compose test passphrase"}' \
+              "$endpoint/api/unlock" > /dev/null
+          }
+          bootstrap | jq -e '.exists == false and .unlocked == false'
+          unlock
+          docker compose exec -T sshdockercp sh -ec 'test "$(id -u)" -ne 0'
+          docker compose up --detach --force-recreate
+          bootstrap | jq -e '.exists == true and .unlocked == false'
+          unlock

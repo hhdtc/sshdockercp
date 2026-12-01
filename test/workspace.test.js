@@ -23,18 +23,57 @@ test("host switching rejects stale deployment, rollback, browsing and download r
       .digest("base64")
       .replace(/=+$/, "");
   const clients = [];
+  const archive = Buffer.from([0, 0x74, 0x61, 0x72, 0xff]);
+  const deployment = (number, status = "deployed") => ({
+    id: "00000000-0000-4000-8000-" + String(number).padStart(12, "0"),
+    profile: "host-a",
+    container: "a".repeat(64),
+    dest: "/var/www/html",
+    status,
+  });
+  const oldest = deployment(1),
+    middle = deployment(2),
+    newest = deployment(3);
+  const failed = deployment(4, "failed");
+  const jobs = [failed, newest, middle, oldest];
+  const remoteArchive = "/tmp/dockport-" + oldest.id + "/backup.tar";
   const ssh = new ssh2.Server({ hostKeys: [privateKey] }, (client) => {
     clients.push(client);
     client.on("error", () => {});
     client.on("authentication", (ctx) => ctx.accept());
     client.on("ready", () =>
-      client.on("session", (accept) =>
-        accept().on("exec", (accept) => {
+      client.on("session", (acceptSession) => {
+        const session = acceptSession();
+        session.on("exec", (accept, _reject, { command }) => {
           const stream = accept();
+          if (command.startsWith("docker container inspect ")) {
+            stream.write(JSON.stringify([{ Destination: "/var/www/data" }]));
+          } else if (command.startsWith("docker exec ")) {
+            stream.write("./zeta\0./.config\0./app\0");
+          }
           stream.exit(0);
           stream.end();
-        }),
-      ),
+        });
+        session.on("sftp", (accept) => {
+          const channel = accept();
+          const handle = Buffer.from("fixture");
+          channel.on("LSTAT", (id, filename) => {
+            if (filename === remoteArchive)
+              channel.attrs(id, { mode: 0o100600, size: archive.length });
+            else channel.status(id, 2);
+          });
+          channel.on("OPEN", (id, filename) => {
+            if (filename === remoteArchive) channel.handle(id, handle);
+            else channel.status(id, 2);
+          });
+          channel.on("READ", (id, _handle, offset, length) => {
+            if (offset < archive.length)
+              channel.data(id, archive.subarray(offset, offset + length));
+            else channel.status(id, 1);
+          });
+          channel.on("CLOSE", (id) => channel.status(id, 0));
+        });
+      }),
     );
   });
   let app;
@@ -52,7 +91,7 @@ test("host switching rejects stale deployment, rollback, browsing and download r
     await fs.writeFile(
       path.join(temp, "vault.json"),
       seal(
-        { profiles, jobs: [], destinations: {} },
+        { profiles, jobs, destinations: {} },
         "temporary host test passphrase",
       ),
     );
@@ -72,7 +111,7 @@ test("host switching rejects stale deployment, rollback, browsing and download r
     const base = `http://127.0.0.1:${port}/api/`,
       bootstrap = await fetch(base + "bootstrap");
     const cookie = bootstrap.headers.get("set-cookie").split(";")[0];
-    async function request(route, body, expected) {
+    async function request(route, body, expected, method = "POST") {
       const headers = { cookie, "x-dockport": "1" };
       if (expected) headers["x-dockport-host"] = expected;
       return fetch(
@@ -80,7 +119,7 @@ test("host switching rejects stale deployment, rollback, browsing and download r
         body === undefined
           ? { headers }
           : {
-              method: "POST",
+              method,
               headers: { ...headers, "content-type": "application/json" },
               body: JSON.stringify(body),
             },
@@ -96,6 +135,66 @@ test("host switching rejects stale deployment, rollback, browsing and download r
     );
     assert.equal((await request("connect", { id: "host-a" })).status, 200);
     assert.equal((await request("state", undefined, "host-a")).status, 200);
+    const backup = (id) => "jobs/" + id + "/backup?profile=host-a";
+    const deleteRecord = (id) =>
+      request("jobs/" + id, { confirm: "DELETE RECORD" }, "host-a", "DELETE");
+    const head = await fetch(base + backup(oldest.id), {
+      method: "HEAD",
+      headers: { cookie, "x-dockport": "1" },
+    });
+    assert.equal(head.status, 200);
+    assert.equal(Number(head.headers.get("content-length")), archive.length);
+    const downloaded = await request(backup(oldest.id) + "&path=/unrelated");
+    assert.equal(downloaded.status, 200);
+    assert.match(
+      downloaded.headers.get("content-disposition"),
+      /attachment;.*\.tar/,
+    );
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), archive);
+    assert.equal((await request(backup(failed.id))).status, 404);
+    const crossHost = await request(
+      "jobs/" + oldest.id + "/backup?profile=host-b",
+    );
+    assert.equal(crossHost.status, 400);
+    assert.equal((await deleteRecord(newest.id)).status, 400);
+    assert.equal((await deleteRecord(middle.id)).status, 400);
+    assert.equal((await deleteRecord(oldest.id)).status, 200);
+    assert.equal((await deleteRecord(failed.id)).status, 200);
+    const remaining = await request("state", undefined, "host-a").then((res) =>
+      res.json(),
+    );
+    assert.deepEqual(
+      remaining.jobs.map((job) => [job.id, job.recordDeletable]),
+      [
+        [newest.id, false],
+        [middle.id, true],
+      ],
+    );
+    assert.equal((await request(backup(oldest.id))).status, 400);
+    const directoryRoute = "containers/" + "a".repeat(64) + "/directories";
+    const folders = await request(
+      directoryRoute + "?path=/var/www/html/",
+      undefined,
+      "host-a",
+    );
+    assert.equal(folders.status, 200);
+    assert.deepEqual(await folders.json(), {
+      path: "/var/www/html",
+      folders: [".config", "app", "zeta"],
+      selectionError: null,
+    });
+    const mounted = await request(
+      directoryRoute + "?path=/var/www",
+      undefined,
+      "host-a",
+    );
+    assert.match((await mounted.json()).selectionError, /intersects a mount/);
+    const invalid = await request(
+      directoryRoute + "?path=/var/../etc",
+      undefined,
+      "host-a",
+    );
+    assert.equal(invalid.status, 400);
     assert.equal((await request("connect", { id: "host-b" })).status, 200);
     for (const route of ["deploy", "jobs/unknown/rollback"]) {
       const stale = await request(route, {}, "host-a");
@@ -108,6 +207,7 @@ test("host switching rejects stale deployment, rollback, browsing and download r
     for (const route of [
       "browse?path=/",
       "containers",
+      directoryRoute,
       "state",
       "download?path=/etc/passwd&profile=host-a",
     ]) {
@@ -116,6 +216,37 @@ test("host switching rejects stale deployment, rollback, browsing and download r
       assert.match((await stale.json()).error, /host changed/);
     }
     assert.equal((await request("state", undefined, "host-b")).status, 200);
+    const profileB = {
+      name: "Renamed host B",
+      host: "127.0.0.1",
+      port: ssh.address().port,
+      username: "test",
+    };
+    const renamed = await request(
+      "profiles/host-b",
+      profileB,
+      undefined,
+      "PATCH",
+    );
+    assert.equal(renamed.status, 200);
+    assert.deepEqual(await renamed.json(), {
+      id: "host-b",
+      connected: "host-b",
+    });
+    const edited = await request(
+      "profiles/host-b",
+      { ...profileB, password: "dummy replacement" },
+      undefined,
+      "PATCH",
+    );
+    assert.equal(edited.status, 200);
+    assert.deepEqual(await edited.json(), { id: "host-b", connected: null });
+    assert.equal((await request("connect", { id: "host-b" })).status, 200);
+    const deleted = await request("profiles/host-b", {}, undefined, "DELETE");
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(await deleted.json(), { connected: null });
+    assert.equal((await request("connect", { id: "host-b" })).status, 400);
+    assert.equal((await request("connect", { id: "host-a" })).status, 200);
   } finally {
     if (app && !app.killed) {
       const exited = new Promise((r) => app.once("exit", r));

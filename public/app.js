@@ -5,19 +5,24 @@ let profiles = [],
   jobs = [],
   selected = [];
 let hostId = null,
+  selectedHostId = null,
   pendingHostId = null,
   working = false,
   connectionBusy = false,
+  profileBusy = false,
   isUnlocked = false;
+let currentView = null;
+let formHostId;
+const workspaceViews = ["deploy", "files", "hosts", "add-host"];
 let browseVersion = 0;
 const hostErrors = new Set(),
   remotePaths = new Map();
 
-async function api(url, body) {
+async function api(url, body, method = "POST") {
   const options = { headers: { "X-DockPort": "1" } };
   if (hostId) options.headers["X-DockPort-Host"] = hostId;
   if (body !== undefined) {
-    options.method = "POST";
+    options.method = method;
     if (body instanceof FormData) options.body = body;
     else {
       options.headers["Content-Type"] = "application/json";
@@ -31,7 +36,7 @@ async function api(url, body) {
       hostId = null;
       resetHostWorkspace();
       renderSidebar();
-      renderProfiles();
+      tab(currentView);
     }
     const e = Error(data.error || "Request failed");
     e.fingerprint = data.fingerprint;
@@ -86,24 +91,40 @@ function emptyState(container, name, title, detail) {
   container.classList.add("empty");
 }
 function tab(name, updateHash = true) {
-  if (!["deploy", "files", "hosts"].includes(name)) name = "deploy";
-  for (const n of ["deploy", "files", "hosts"]) {
+  if (!workspaceViews.includes(name)) name = "deploy";
+  if (!selectedHostId) name = "add-host";
+  if (name !== "add-host" && selectedHostId !== hostId) name = "hosts";
+  currentView = name;
+  for (const n of workspaceViews) {
     $("tab-" + n).hidden = n !== name;
     const button = document.querySelector('[data-tab="' + n + '"]');
+    if (!button) continue;
     button.classList.toggle("selected", n === name);
     if (n === name) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
   if (updateHash && location.hash !== "#" + name)
     history.replaceState(null, "", "#" + name);
+  $("host-heading").hidden = name === "add-host";
+  $("workspace-tabs").hidden = name === "add-host";
+  $("add-host").classList.toggle("selected", name === "add-host");
+  if (name === "add-host") $("add-host").setAttribute("aria-current", "page");
+  else $("add-host").removeAttribute("aria-current");
+  if (name === "hosts" || name === "add-host") renderHostForm();
+  else if (formHostId !== undefined) {
+    $("host-form").reset();
+    formHostId = undefined;
+  }
+  renderHostContext();
+  renderConnectionActions();
 }
 document.querySelectorAll("[data-tab]").forEach(
   (button) =>
     (button.onclick = action(async () => {
-      if (working || connectionBusy)
+      if (working || connectionBusy || profileBusy)
         throw Error("Wait for the current operation before changing views.");
       tab(button.dataset.tab);
-      if (button.dataset.tab === "files" && hostId) await browse();
+      if (currentView === "files" && hostId) await browse();
     })),
 );
 window.addEventListener("hashchange", () => {
@@ -112,14 +133,23 @@ window.addEventListener("hashchange", () => {
     isUnlocked &&
     !working &&
     !connectionBusy &&
-    ["deploy", "files", "hosts"].includes(view)
-  )
+    !profileBusy &&
+    workspaceViews.includes(view)
+  ) {
     tab(view, false);
+    renderSidebar();
+  }
 });
 
 function renderHostContext() {
-  const profile = profiles.find((p) => p.id === (pendingHostId || hostId));
-  $("breadcrumb-host").textContent = profile?.name || "Select a host";
+  const profile = profiles.find(
+    (p) => p.id === (pendingHostId || selectedHostId),
+  );
+  const connected = !!hostId && hostId === profile?.id;
+  $("breadcrumb-host").textContent =
+    isUnlocked && currentView === "add-host"
+      ? "Add host"
+      : profile?.name || "Select a host";
   $("current-host-name").textContent =
     profile?.name || "Your next connection starts here.";
   $("current-host-endpoint").textContent = profile
@@ -132,11 +162,11 @@ function renderHostContext() {
     : "Choose a host to connect";
   $("connection-label").textContent = connectionBusy
     ? "Connecting…"
-    : hostId
+    : connected
       ? "SSH connected"
       : "Not connected";
   $("connection-dot").className =
-    "dot" + (connectionBusy ? " pending" : hostId ? " online" : "");
+    "dot" + (connectionBusy ? " pending" : connected ? " online" : "");
   $("workspace").setAttribute("aria-busy", String(connectionBusy));
 }
 function renderSidebar() {
@@ -144,7 +174,8 @@ function renderSidebar() {
   list.replaceChildren();
   $("host-count").textContent = String(profiles.length);
   $("host-search").disabled = !isUnlocked;
-  $("add-host").disabled = !isUnlocked || working || connectionBusy;
+  $("add-host").disabled =
+    !isUnlocked || working || connectionBusy || profileBusy;
   if (!isUnlocked) {
     list.append(
       node("p", "Unlock your vault to see your hosts.", "sidebar-empty"),
@@ -169,90 +200,98 @@ function renderSidebar() {
     );
   for (const p of filtered) {
     const active = p.id === hostId,
+      selected = p.id === selectedHostId && currentView !== "add-host",
       pending = p.id === pendingHostId;
-    const button = node(
-      "button",
+    const address = p.host.includes(":") ? "[" + p.host + "]" : p.host;
+    const endpoint = address + ":" + p.port;
+    const status = pending
+      ? "Connecting…"
+      : active
+        ? "Connected"
+        : hostErrors.has(p.id)
+          ? "Connection failed · retry"
+          : "Saved connection";
+    const entry = node(
+      "div",
       undefined,
-      "host-item" + (active ? " selected" : "") + (pending ? " pending" : ""),
+      "host-entry" +
+        (selected ? " selected" : "") +
+        (pending ? " pending" : ""),
     );
+    const button = node("button", undefined, "host-item");
     button.type = "button";
-    button.disabled = working || connectionBusy;
+    button.disabled = working || connectionBusy || profileBusy;
     button.setAttribute(
       "aria-label",
       p.name +
         ", " +
-        p.host +
+        endpoint +
         ", " +
         (pending ? "connecting" : active ? "connected" : "connect to host"),
     );
-    button.setAttribute("aria-pressed", String(active));
-    const text = node("span");
-    text.append(
-      node("span", p.name, "host-name"),
-      node("span", p.host + ":" + p.port, "host-address"),
-      node(
-        "span",
-        pending
-          ? "Connecting…"
-          : active
-            ? "Connected"
-            : hostErrors.has(p.id)
-              ? "Connection failed · retry"
-              : "Saved connection",
-        "host-state",
-      ),
+    button.setAttribute("aria-pressed", String(selected));
+    const name = node("span", p.name, "host-name");
+    name.title = p.name;
+    const hostAddress = node("span", endpoint, "host-address");
+    hostAddress.title = endpoint;
+    const state = node(
+      "span",
+      undefined,
+      "host-state" + (active ? " online" : ""),
     );
-    button.append(
-      icon("server"),
-      text,
-      node(
-        "span",
-        undefined,
-        "dot" + (pending ? " pending" : active ? " online" : ""),
-      ),
+    const dot = node(
+      "span",
+      undefined,
+      "dot" + (pending ? " pending" : active ? " online" : ""),
     );
-    button.onclick = action(() =>
-      active ? (tab("deploy"), Promise.resolve()) : connectHost(p),
-    );
-    list.append(button);
+    dot.setAttribute("aria-hidden", "true");
+    state.append(dot, node("span", status));
+    button.append(name, hostAddress, state);
+    button.onclick = action(async () => {
+      if (!active) return connectHost(p);
+      selectedHostId = p.id;
+      tab("deploy");
+      renderSidebar();
+    });
+    const settings = node("button", undefined, "host-settings");
+    settings.type = "button";
+    settings.disabled = button.disabled;
+    settings.setAttribute("aria-label", "Edit connection for " + p.name);
+    settings.title = "Edit connection for " + p.name;
+    if (selected && currentView === "hosts")
+      settings.setAttribute("aria-current", "page");
+    settings.append(icon("settings"));
+    settings.onclick = () => {
+      selectedHostId = p.id;
+      notice("");
+      tab("hosts");
+      renderSidebar();
+      $("host-name").focus();
+    };
+    entry.append(button, settings);
+    list.append(entry);
   }
 }
 $("host-search").oninput = renderSidebar;
 $("add-host").onclick = action(async () => {
-  tab("hosts");
+  if (location.hash !== "#add-host") history.pushState(null, "", "#add-host");
+  tab("add-host");
+  renderSidebar();
   $("host-name").focus();
 });
-function renderProfiles() {
-  $("profiles").replaceChildren();
-  if (!profiles.length) {
-    $("profiles").append(
-      node("p", "No connections yet. Add your first SSH host.", "help"),
-    );
-    return;
-  }
-  for (const p of profiles) {
-    const row = node("div", undefined, "profile-row"),
-      info = node("div");
-    info.append(
-      node("h4", p.name),
-      node("p", p.username + "@" + p.host + ":" + p.port),
-    );
-    const button = node(
-      "button",
-      p.id === hostId ? "Connected" : "Connect",
-      "secondary",
-    );
-    button.disabled = p.id === hostId || connectionBusy || working;
-    button.onclick = action(() => connectHost(p));
-    row.append(info, button);
-    $("profiles").append(row);
-  }
+function renderConnectionActions() {
+  const connected = !!hostId && hostId === selectedHostId;
+  $("connect-selected").hidden = connected;
+  $("connect-selected").disabled = working || connectionBusy || profileBusy;
+  $("delete-host").disabled = working || connectionBusy || profileBusy;
+  for (const name of ["files", "deploy"])
+    document.querySelector('[data-tab="' + name + '"]').disabled = !connected;
 }
 async function loadProfiles() {
   profiles = await api("profiles");
   renderSidebar();
-  renderProfiles();
   renderHostContext();
+  renderConnectionActions();
 }
 function resetHostWorkspace() {
   browseVersion++;
@@ -300,13 +339,15 @@ async function bootstrap() {
     : "Choose at least 12 characters. There is no recovery if you forget this passphrase.";
   if (isUnlocked) {
     await loadProfiles();
+    selectedHostId = hostId ?? profiles[0]?.id ?? null;
     tab(
-      ["deploy", "files", "hosts"].includes(location.hash.slice(1))
+      workspaceViews.includes(location.hash.slice(1))
         ? location.hash.slice(1)
         : profiles.length
           ? "deploy"
-          : "hosts",
+          : "add-host",
     );
+    renderSidebar();
     if (hostId) {
       resetHostWorkspace();
       await refresh();
@@ -320,14 +361,15 @@ $("vault-form").onsubmit = action(async () => {
   await bootstrap();
 });
 $("lock").onclick = action(async () => {
-  if (working || connectionBusy)
+  if (working || connectionBusy || profileBusy)
     throw Error("Wait for the current operation before locking.");
   await api("lock", {});
   profiles = [];
   hostId = null;
+  selectedHostId = null;
+  formHostId = undefined;
   isUnlocked = false;
   resetHostWorkspace();
-  $("profiles").replaceChildren();
   $("host-search").value = "";
   $("host-form").reset();
   hostErrors.clear();
@@ -336,13 +378,13 @@ $("lock").onclick = action(async () => {
   await bootstrap();
 });
 async function connectHost(profile) {
-  if (working || connectionBusy)
+  if (working || connectionBusy || profileBusy)
     throw Error("Wait for the current operation before switching hosts.");
   if (hostId) remotePaths.set(hostId, $("remote-path").value);
   connectionBusy = true;
   pendingHostId = profile.id;
   renderSidebar();
-  renderProfiles();
+  renderConnectionActions();
   renderHostContext();
   updateTarget();
   notice("Connecting to " + profile.name + " and verifying the host…");
@@ -370,6 +412,7 @@ async function connectHost(profile) {
       await api("connect", { id: profile.id, fingerprint: pin.trim() });
     }
     hostId = profile.id;
+    selectedHostId = profile.id;
     success = true;
     hostErrors.delete(profile.id);
     resetHostWorkspace();
@@ -380,12 +423,13 @@ async function connectHost(profile) {
     connectionBusy = false;
     pendingHostId = null;
     renderSidebar();
-    renderProfiles();
+    renderConnectionActions();
     renderHostContext();
     updateTarget();
   }
   if (success) {
     tab("deploy");
+    renderSidebar();
     window.scrollTo({ top: 0, behavior: "instant" });
     notice("Connected to " + profile.name + " over verified SSH.");
     try {
@@ -446,38 +490,449 @@ function updateTarget() {
     !hostId || !container || !selected.length || working || connectionBusy;
   $("container").disabled = !hostId || connectionBusy || working;
   $("destination").disabled = !hostId || connectionBusy || working;
+  $("browse-destination").disabled =
+    !hostId || container?.State !== "running" || connectionBusy || working;
   $("files").disabled = connectionBusy || working;
   $("folder").disabled = connectionBusy || working;
   $("clear-files").disabled = connectionBusy || working;
 }
 $("destination").oninput = updateTarget;
+
+const directoryDialog = $("destination-dialog");
+const directoryTree = $("directory-tree");
+let directoryPicker;
+
+function directoryContextIsCurrent(picker) {
+  return picker.host === hostId && picker.container === $("container").value;
+}
+
+function directoryPickerIsOpen(picker) {
+  return directoryDialog.open && directoryPicker === picker;
+}
+
+function createDirectoryEntry(picker, name, parent = null) {
+  const path = !parent
+    ? "/"
+    : (parent.path === "/" ? "" : parent.path) + "/" + name;
+  const item = node("li", undefined, "directory-tree-entry");
+  item.setAttribute("role", "treeitem");
+  item.setAttribute("aria-label", name);
+  item.setAttribute("aria-selected", "false");
+  item.setAttribute("aria-expanded", "false");
+  item.tabIndex = -1;
+
+  const row = node("div", undefined, "directory-row");
+  const toggle = node("span", undefined, "directory-toggle");
+  toggle.setAttribute("aria-hidden", "true");
+  toggle.append(icon("chevron"));
+  const label = node("span", name, "directory-name");
+  const status = node("span", undefined, "directory-branch-status");
+  row.append(toggle, icon("folder"), label, status);
+  const group = node("ul");
+  group.setAttribute("role", "group");
+  group.hidden = true;
+  item.append(row, group);
+
+  const entry = {
+    name,
+    path,
+    parent,
+    item,
+    group,
+    status,
+    expanded: false,
+    children: [],
+  };
+  picker.entries.set(item, entry);
+  row.onclick = (event) => {
+    picker.interacted = true;
+    focusDirectoryEntry(picker, entry);
+    if (toggle.contains(event.target)) toggleDirectoryEntry(picker, entry);
+    else void selectDirectoryEntry(picker, entry);
+  };
+  return entry;
+}
+
+function focusDirectoryEntry(picker, entry) {
+  if (picker.focused) picker.focused.item.tabIndex = -1;
+  picker.focused = entry;
+  entry.item.tabIndex = 0;
+  entry.item.focus({ preventScroll: true });
+  entry.item.firstElementChild.scrollIntoView({
+    block: "nearest",
+    inline: "nearest",
+  });
+}
+
+function renderDirectoryBranch(entry) {
+  if (entry.result && !entry.children.length) {
+    entry.expanded = false;
+    entry.item.removeAttribute("aria-expanded");
+  } else {
+    entry.item.setAttribute("aria-expanded", String(entry.expanded));
+  }
+  entry.group.hidden = !entry.expanded || !entry.children.length;
+  entry.status.textContent = entry.request
+    ? "Loading…"
+    : entry.error
+      ? "Expand to retry"
+      : "";
+  if (entry.status.textContent) {
+    entry.item.setAttribute("aria-description", entry.status.textContent);
+  } else {
+    entry.item.removeAttribute("aria-description");
+  }
+}
+
+function setDirectoryStatus(message) {
+  $("directory-status").textContent = message;
+  $("directory-status").hidden = !message;
+}
+
+function renderDirectorySelection(picker) {
+  const entry = picker.selected;
+  $("directory-path").textContent = entry?.path ?? "Choose a folder";
+  $("directory-use").disabled =
+    !entry?.result ||
+    !!entry.result.selectionError ||
+    !directoryContextIsCurrent(picker);
+  setDirectoryStatus(
+    entry?.error ||
+      entry?.result?.selectionError ||
+      (entry?.request ? "Checking directory…" : ""),
+  );
+}
+
+function loadDirectoryBranch(picker, entry) {
+  if (entry.result) return;
+  if (entry.request) return entry.request;
+  if (!directoryContextIsCurrent(picker)) {
+    entry.error = "The deployment target changed. Reopen Browse.";
+    renderDirectoryBranch(entry);
+    return;
+  }
+  entry.error = null;
+  entry.request = (async () => {
+    try {
+      const result = await api(
+        "containers/" +
+          picker.container +
+          "/directories?path=" +
+          encodeURIComponent(entry.path),
+      );
+      if (!directoryPickerIsOpen(picker)) return;
+      if (!directoryContextIsCurrent(picker))
+        throw Error("The deployment target changed. Reopen Browse.");
+      entry.result = result;
+      entry.children = result.folders.map((name) =>
+        createDirectoryEntry(picker, name, entry),
+      );
+      entry.group.replaceChildren(...entry.children.map((child) => child.item));
+    } catch (error) {
+      entry.error = error.message;
+    } finally {
+      entry.request = null;
+      if (directoryPickerIsOpen(picker)) {
+        renderDirectoryBranch(entry);
+        if (picker.selected === entry) renderDirectorySelection(picker);
+      }
+    }
+  })();
+  renderDirectoryBranch(entry);
+  return entry.request;
+}
+
+function toggleDirectoryEntry(picker, entry) {
+  if (entry.result && !entry.children.length) return;
+  if (entry.expanded && !entry.error) {
+    entry.expanded = false;
+    renderDirectoryBranch(entry);
+    return;
+  }
+  entry.expanded = true;
+  renderDirectoryBranch(entry);
+  return loadDirectoryBranch(picker, entry);
+}
+
+async function selectDirectoryEntry(picker, entry) {
+  picker.selected?.item.setAttribute("aria-selected", "false");
+  picker.selected = entry;
+  entry.item.setAttribute("aria-selected", "true");
+  const loaded = loadDirectoryBranch(picker, entry);
+  renderDirectorySelection(picker);
+  await loaded;
+}
+
+async function revealDirectoryPath(picker, path) {
+  let entry = picker.root;
+  entry.expanded = true;
+  await loadDirectoryBranch(picker, entry);
+  for (const name of path.split("/").filter(Boolean)) {
+    if (!directoryPickerIsOpen(picker) || picker.interacted) return;
+    const child = entry.children.find((folder) => folder.name === name);
+    if (!child) {
+      setDirectoryStatus(
+        entry.error ||
+          "The current path was not found. Choose a folder from the tree.",
+      );
+      return;
+    }
+    entry = child;
+    entry.expanded = true;
+    await loadDirectoryBranch(picker, entry);
+  }
+  if (!directoryPickerIsOpen(picker) || picker.interacted) return;
+  renderDirectoryBranch(entry);
+  if (path !== "/") await selectDirectoryEntry(picker, entry);
+  else if (entry.error) setDirectoryStatus(entry.error);
+  if (
+    directoryPickerIsOpen(picker) &&
+    !picker.interacted &&
+    directoryTree.contains(document.activeElement)
+  )
+    focusDirectoryEntry(picker, entry);
+}
+
+directoryTree.onkeydown = (event) => {
+  const picker = directoryPicker;
+  const entry = picker?.entries.get(event.target);
+  if (
+    !entry ||
+    ![
+      "ArrowUp",
+      "ArrowDown",
+      "ArrowRight",
+      "ArrowLeft",
+      "Home",
+      "End",
+      "Enter",
+      " ",
+    ].includes(event.key)
+  )
+    return;
+  event.preventDefault();
+  picker.interacted = true;
+  if (event.key === "Enter" || event.key === " ") {
+    void selectDirectoryEntry(picker, entry);
+  } else if (event.key === "ArrowRight") {
+    if (!entry.expanded || entry.error)
+      void toggleDirectoryEntry(picker, entry);
+    else if (entry.children.length)
+      focusDirectoryEntry(picker, entry.children[0]);
+  } else if (event.key === "ArrowLeft") {
+    if (entry.expanded) {
+      entry.expanded = false;
+      renderDirectoryBranch(entry);
+    } else if (entry.parent) focusDirectoryEntry(picker, entry.parent);
+  } else {
+    const visible = Array.from(
+      directoryTree.querySelectorAll('[role="treeitem"]'),
+    ).filter((item) => !item.closest("[hidden]"));
+    const index = visible.indexOf(entry.item);
+    const next = {
+      ArrowUp: visible[index - 1],
+      ArrowDown: visible[index + 1],
+      Home: visible[0],
+      End: visible.at(-1),
+    }[event.key];
+    if (next) focusDirectoryEntry(picker, picker.entries.get(next));
+  }
+};
+
+$("browse-destination").onclick = () => {
+  const container = containers.find((item) => item.ID === $("container").value);
+  const host = profiles.find((profile) => profile.id === hostId);
+  if (!host || container?.State !== "running") return;
+  const typedPath = $("destination").value.trim();
+  const picker = {
+    host: host.id,
+    container: container.ID,
+    entries: new Map(),
+    interacted: false,
+  };
+  picker.root = createDirectoryEntry(picker, "Container root");
+  directoryPicker = picker;
+  directoryTree.replaceChildren(picker.root.item);
+  $("directory-context").textContent = host.name + " / " + container.Names;
+  renderDirectorySelection(picker);
+  directoryDialog.returnValue = "";
+  directoryDialog.showModal();
+  focusDirectoryEntry(picker, picker.root);
+  void revealDirectoryPath(picker, typedPath.startsWith("/") ? typedPath : "/");
+};
+
+directoryDialog.addEventListener("close", () => {
+  const picker = directoryPicker;
+  directoryPicker = null;
+  if (
+    directoryDialog.returnValue === "select" &&
+    picker?.selected?.result &&
+    !picker.selected.result.selectionError &&
+    directoryContextIsCurrent(picker)
+  ) {
+    $("destination").value = picker.selected.path;
+    updateTarget();
+  }
+  $("browse-destination").focus();
+});
 $("clear-files").onclick = () => {
   $("files").value = "";
   $("folder").value = "";
   selectFiles([]);
 };
 
-function hostPayload() {
-  return {
+function renderHostForm() {
+  const profile =
+    currentView === "hosts"
+      ? profiles.find((p) => p.id === selectedHostId)
+      : undefined;
+  const id = profile?.id ?? null;
+  if (formHostId === id) return;
+  formHostId = id;
+  $("host-form").reset();
+  $(profile ? "edit-host-form-slot" : "add-host-form-slot").append(
+    $("host-form-card"),
+  );
+  $("host-form-title").textContent = profile
+    ? "SSH settings for " + profile.name
+    : "SSH settings";
+  $("save-host-label").textContent = profile ? "Save changes" : "Save host";
+  $("cancel-add-host").hidden = !!profile || !selectedHostId;
+  $("edit-credential-help").hidden = !profile;
+  document
+    .querySelectorAll(".credential-clear")
+    .forEach((label) => (label.hidden = !profile));
+  if (!profile) return;
+  $("host-name").value = profile.name;
+  $("host").value = profile.host;
+  $("port").value = profile.port;
+  $("username").value = profile.username;
+  $("fingerprint").value = profile.fingerprint || "";
+}
+
+function hostPayload(profile) {
+  const payload = {
     name: $("host-name").value,
-    host: $("host").value,
+    host: $("host").value.trim(),
     port: Number($("port").value),
-    username: $("username").value,
-    password: $("password").value,
-    privateKey: $("private-key").value,
-    passphrase: $("key-pass").value,
+    username: $("username").value.trim(),
     fingerprint: $("fingerprint").value.trim(),
   };
+  if (
+    profile &&
+    (profile.host !== payload.host || profile.port !== payload.port) &&
+    payload.fingerprint === profile.fingerprint
+  )
+    payload.fingerprint = "";
+  for (const [key, field, clear] of [
+    ["password", "password", "clear-host-password"],
+    ["privateKey", "private-key", "clear-host-key"],
+    ["passphrase", "key-pass", "clear-host-passphrase"],
+  ]) {
+    const value = $(field).value;
+    if (profile && $(clear).checked) payload[key] = "";
+    else if (value) payload[key] = value;
+  }
+  return payload;
 }
-$("host-form").onsubmit = action(async () => {
-  await api("profiles", hostPayload());
-  $("host-form").reset();
-  $("port").value = "22";
-  await loadProfiles();
-  notice(
-    "Connection encrypted and saved. Choose it from the host sidebar to connect.",
-  );
+
+async function manageProfile(operation) {
+  if (working || connectionBusy || profileBusy)
+    throw Error("Wait for the current operation.");
+  profileBusy = true;
+  renderSidebar();
+  renderConnectionActions();
+  try {
+    await operation();
+  } finally {
+    profileBusy = false;
+    renderSidebar();
+    renderConnectionActions();
+  }
+}
+
+$("host-form").onsubmit = action(() =>
+  manageProfile(async () => {
+    const profile = profiles.find((p) => p.id === formHostId);
+    if (currentView === "hosts" && (!profile || profile.id !== selectedHostId))
+      throw Error("Select a host before saving.");
+    const response = profile
+      ? await api(
+          "profiles/" + encodeURIComponent(profile.id),
+          hostPayload(profile),
+          "PATCH",
+        )
+      : await api("profiles", hostPayload());
+    const wasConnected = !!profile && hostId === profile.id;
+    if (profile) {
+      if (hostId !== response.connected) {
+        hostId = response.connected;
+        resetHostWorkspace();
+      }
+      hostErrors.delete(profile.id);
+      if (response.id !== profile.id) remotePaths.delete(profile.id);
+    } else {
+      $("host-search").value = "";
+    }
+    selectedHostId = response.id;
+    formHostId = undefined;
+    $("host-form").reset();
+    await loadProfiles();
+    tab("hosts");
+    notice(
+      wasConnected && !hostId
+        ? "Changes saved. Reconnect to use the updated SSH settings."
+        : profile
+          ? "Connection updated."
+          : "Host saved. Select Connect when you’re ready.",
+    );
+  }),
+);
+$("cancel-add-host").onclick = () => {
+  tab(selectedHostId === hostId ? "deploy" : "hosts");
+  renderSidebar();
+};
+$("connect-selected").onclick = action(async () => {
+  const profile = profiles.find((p) => p.id === selectedHostId);
+  if (profile) await connectHost(profile);
 });
+$("delete-host").onclick = () =>
+  void action(async () => {
+    const profile = profiles.find((p) => p.id === selectedHostId);
+    if (!profile) return;
+    const dialog = $("delete-host-dialog");
+    $("delete-host-detail").textContent =
+      "Remove " +
+      profile.name +
+      " and its saved SSH credentials from this vault?";
+    dialog.returnValue = "";
+    dialog.showModal();
+    await new Promise((resolve) =>
+      dialog.addEventListener("close", resolve, { once: true }),
+    );
+    if (dialog.returnValue !== "delete") return;
+    await manageProfile(async () => {
+      if (selectedHostId !== profile.id)
+        throw Error("The selected host changed.");
+      const response = await api(
+        "profiles/" + encodeURIComponent(profile.id),
+        {},
+        "DELETE",
+      );
+      if (hostId !== response.connected) {
+        hostId = response.connected;
+        resetHostWorkspace();
+      }
+      hostErrors.delete(profile.id);
+      remotePaths.delete(profile.id);
+      profiles = profiles.filter((p) => p.id !== profile.id);
+      selectedHostId = hostId ?? profiles[0]?.id ?? null;
+      await loadProfiles();
+      tab(selectedHostId ? "hosts" : "add-host");
+      notice("Deleted " + profile.name + ".");
+      $(selectedHostId ? "connection-heading" : "host-name").focus();
+    });
+  })();
 $("key-file").onchange = action(async (e) => {
   if (e.target.files[0])
     $("private-key").value = await e.target.files[0].text();
@@ -510,10 +965,10 @@ async function refresh() {
     tab("hosts");
     throw Error("Connect a host first");
   }
-  const context = hostId,
-    previous = $("container").value;
+  const context = hostId;
   const [cs, state] = await Promise.all([api("containers"), api("state")]);
   if (context !== hostId) return;
+  const previous = $("container").value;
   containers = cs;
   saved = state.destinations;
   jobs = state.jobs;
@@ -535,7 +990,8 @@ async function refresh() {
   renderHostContext();
   renderContainers();
   renderSidebar();
-  destinationChanged();
+  if ($("container").value !== previous) destinationChanged();
+  else updateTarget();
   renderHistory();
 }
 function destinationChanged() {
@@ -619,7 +1075,7 @@ $("deploy-form").onsubmit = action(async () => {
   for (const file of selected) form.append("files", file, file.name);
   working = true;
   renderSidebar();
-  renderProfiles();
+  renderConnectionActions();
   updateTarget();
   notice(
     "Uploading files over SFTP. Keep this page open until staging finishes…",
@@ -634,10 +1090,68 @@ $("deploy-form").onsubmit = action(async () => {
   } finally {
     working = false;
     renderSidebar();
-    renderProfiles();
+    renderConnectionActions();
     updateTarget();
   }
 });
+async function downloadDeploymentBackup(job) {
+  const context = hostId;
+  const url =
+    "/api/jobs/" +
+    encodeURIComponent(job.id) +
+    "/backup?profile=" +
+    encodeURIComponent(context);
+  const response = await fetch(url, {
+    method: "HEAD",
+    headers: { "X-DockPort": "1" },
+  });
+  if (context !== hostId) return;
+  if (response.status === 404)
+    throw Error("This deployment has no downloadable backup archive.");
+  if (!response.ok)
+    throw Error(
+      "Couldn’t reach the backup. Check the SSH connection and try again.",
+    );
+  const link = node("a");
+  link.href = url;
+  link.download = "sshdockercp-backup-" + job.id + ".tar";
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
+async function deleteDeploymentRecord(job, button) {
+  const context = hostId;
+  const dialog = $("delete-record-dialog");
+  $("delete-record-detail").textContent =
+    `Remove the ${new Date(job.created).toLocaleString()} record for ${job.dest} from deployment history? The backup archive and recovery files stay on the SSH host.`;
+  dialog.returnValue = "";
+  dialog.showModal();
+  await new Promise((resolve) =>
+    dialog.addEventListener("close", resolve, { once: true }),
+  );
+  if (dialog.returnValue !== "delete" || context !== hostId) return;
+  button.disabled = true;
+  try {
+    await api(
+      "jobs/" + encodeURIComponent(job.id),
+      { confirm: "DELETE RECORD" },
+      "DELETE",
+    );
+    if (context !== hostId) return;
+    jobs = jobs.filter((entry) => entry.id !== job.id);
+    renderHistory();
+    $("history-refresh").focus();
+    notice(
+      "Deployment record deleted. Recovery files are still on the SSH host.",
+    );
+    await refreshHistory();
+  } finally {
+    button.disabled = false;
+    if (button.isConnected) button.focus();
+  }
+}
+
 function renderHistory() {
   $("history").replaceChildren();
   $("history").classList.toggle("empty", !jobs.length);
@@ -682,6 +1196,9 @@ function renderHistory() {
     const refresh = node("button", "Check status", "secondary");
     refresh.onclick = action(() => refreshJob(job.id));
     actions.append(refresh);
+    const download = node("button", "Download backup", "secondary");
+    download.onclick = action(() => downloadDeploymentBackup(job));
+    actions.append(download);
     if (job.status !== "rolled-back") {
       const rollback = node("button", "Roll back", "secondary");
       rollback.onclick = action(async () => {
@@ -701,6 +1218,16 @@ function renderHistory() {
       });
       actions.append(rollback);
     }
+    if (job.recordDeletable) {
+      const remove = node(
+        "button",
+        "Delete record…",
+        "secondary danger-button",
+      );
+      remove.onclick = () =>
+        void action(() => deleteDeploymentRecord(job, remove))();
+      actions.append(remove);
+    }
     row.append(info, actions);
     $("history").append(row);
   }
@@ -713,16 +1240,19 @@ async function refreshHistory() {
   saved = state.destinations;
   renderHistory();
 }
-async function refreshJob(id) {
-  const context = hostId,
-    updated = await api("jobs/" + id + "/refresh", {});
-  if (context !== hostId) return;
-  jobs = jobs.map((j) => (j.id === id ? updated : j));
-  renderHistory();
+async function refreshJob(id, reload = true) {
+  const context = hostId;
+  await api("jobs/" + id + "/refresh", {});
+  if (reload && context === hostId) await refreshHistory();
 }
 $("history-refresh").onclick = action(async () => {
+  const context = hostId;
   await refreshHistory();
-  for (const job of [...jobs].slice(0, 20)) await refreshJob(job.id);
+  for (const job of jobs.slice(0, 20)) {
+    if (context !== hostId) return;
+    await refreshJob(job.id, false);
+  }
+  if (context === hostId) await refreshHistory();
 });
 async function browse() {
   if (!hostId) throw Error("Choose a host from the sidebar and connect first.");

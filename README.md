@@ -4,11 +4,32 @@ A local Node.js web app for verified SSH connections, SFTP browsing and recovera
 
 ## Host workspace
 
-Saved hosts appear in the searchable left sidebar, with separate saved, connecting, connected and failed states. Click a host to connect, then use **Deploy files**, **Host files** or **Connections** in its workspace. Switching hosts clears selected uploads and the previous host's container, file listing and deployment history. Destinations are recalled for the selected host/container. Requests from a stale browser tab are rejected if another tab changed the SSH connection.
+Saved hosts appear in the searchable left sidebar. Click a host to connect and open **Deploy files** or **Host files**. Use **Connection** or the host's settings button to update or delete its saved connection. **Add host** opens a separate page. Switching hosts clears selected uploads and the previous host's container, file listing and deployment history. The app remembers the deployment directory per host and container.
 
 The interface follows the project-local [UI/UX Pro Max skill](.agents/skills/ui-ux-pro-max/SKILL.md) from [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill). Its developer-tool guidance is recorded in [the design system](design-system/sshdockercp/MASTER.md): dark minimal surfaces, explicit navigation states, self-hosted IBM Plex Sans / JetBrains Mono, SVG icons and responsive layouts. The bundled skill includes its upstream license and revision and is available to Codex on subsequent turns.
 
 ## Run
+
+### Docker Compose
+
+With Docker Engine and the Compose plugin running, start the app from the repository root.
+
+```sh
+docker compose up --build -d
+```
+
+Open [http://127.0.0.1:3210](http://127.0.0.1:3210). If that port is already in use, set `SSHDOCKERCP_PORT` in your shell or a local `.env` file and open the corresponding port on `127.0.0.1`.
+
+The app runs as an unprivileged user inside the container. Compose publishes the browser port to host loopback and keeps the encrypted vault, saved connections, and deployment history in a named volume. The Compose instance starts with its own vault. Ordinary container recreation and `docker compose down` preserve the volume. See the [Docker port publishing guide](https://docs.docker.com/engine/network/port-publishing/) and [Docker volume guide](https://docs.docker.com/engine/storage/volumes/).
+
+Connect to your target SSH host by name or IP address. To reach the Docker host itself from the app container, use `host.docker.internal` and make sure SSH listens on a reachable host address. The app sends Docker commands over SSH to the target host.
+
+```sh
+docker compose logs sshdockercp
+docker compose down
+```
+
+### Run with Node.js
 
 Requires Node.js 22+.
 
@@ -19,7 +40,7 @@ npm start
 
 Open **http://127.0.0.1:3210**. Create a vault passphrase, add or import a connection, and connect. First use reports the server fingerprint without sending authentication credentials. Verify it through your administrator or server console before trusting it. For example, the server administrator can run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` for an Ed25519 host key; verify the key type actually offered by the server.
 
-The server binds only to IPv4 loopback. `PORT` changes the port. The encrypted vault defaults to `~/.dockport/vault.json`; `DOCKPORT_DATA` overrides its directory. Do not put this directory in a public or shared folder. On Windows, keep it in your private user profile with restricted NTFS permissions. `.dockport/` is ignored by Git for local development.
+The native server defaults to IPv4 loopback. `PORT` changes the port. The encrypted vault defaults to `~/.dockport/vault.json`. Use `DOCKPORT_DATA` to set a different private data directory. On Windows, keep it in your private user profile with restricted NTFS permissions. `.dockport/` is ignored by Git for local development.
 
 When running on the remote host, use SSH port forwarding rather than exposing the server:
 
@@ -27,11 +48,11 @@ When running on the remote host, use SSH port forwarding rather than exposing th
 ssh -L 3210:127.0.0.1:3210 deploy@your-host
 ```
 
-Start the Node app there, then open http://127.0.0.1:3210 on your workstation. A connection profile targeting `127.0.0.1` can connect the app to that same host.
+Start the app on that host, then open http://127.0.0.1:3210 on your workstation. For the native Node app, a connection profile targeting `127.0.0.1` connects the app to that same host. For Compose, use `host.docker.internal`.
 
 ## Import credentials
 
-The Connections screen imports an OpenSSH/PEM private key file or a JSON object. Review the form, then save it to encrypt it. Example (use your real values locally):
+The **Add host** page imports an OpenSSH/PEM private key file or a JSON object. Review the form, then save it to encrypt it. Replace the placeholder values below when importing locally.
 
 ```json
 {
@@ -51,7 +72,7 @@ Use `password` instead of `privateKey` for password authentication. Import files
 
 1. Enable application maintenance mode and pause cron, queue workers and all writes to the project directory. Back up your database separately if your release changes it.
 2. Connect to the host and select a running container. Its status and image are shown in the selector.
-3. Select an existing absolute project directory, such as `/var/www/html`. This selection is remembered per host and full container ID, including across app restarts. A recreated container needs a new selection.
+3. Click **Browse…** next to **Project directory**. Expand folders with the chevrons, select a row, and click **Use this directory**. The tree opens along the current path. You can also type an absolute path such as `/var/www/html`. The destination is remembered per host and full container ID when you deploy. A recreated container needs a new selection.
 4. Choose files or a folder and review the destination. A folder selection **includes the selected top-level directory**: selecting `myproject` uploads `myproject/index.php` under the destination. To update `html/index.php`, choose `index.php` directly, or select the folder and target the appropriate parent. Empty directories are not uploaded.
 5. Review and deploy. Matching files are overwritten; files absent from the upload are retained. Limits: 2,000 files, 100 MB per file, 512 MB per request.
 6. Refresh history to check the result. Verify your PHP app and clear/reload OPcache as appropriate before ending maintenance mode.
@@ -72,6 +93,8 @@ Docker copy behavior follows the [official Docker documentation](https://docs.do
 
 Use **Roll back** in deployment history, newest deployment first for each destination. It moves the current directory to `.dockport-replaced-<transaction>` and restores `.dockport-old-<transaction>`. Files added by the update disappear from the restored directory. The replaced tree remains available for manual inspection. A repeated rollback fails safely.
 
+Use **Download backup** in deployment history to save the original `backup.tar` locally. **Delete record** removes a history entry from the vault and leaves the archive and recovery files on the SSH host. Failed or rolled-back entries can be removed. For deployments that still form a rollback chain, remove records from the oldest end once a newer deployment has succeeded.
+
 If the app is unavailable, SSH to the same host as the same user and run:
 
 ```sh
@@ -90,7 +113,7 @@ Backups, staging directories and retained trees are **not automatically deleted*
 
 Saved connection details, secrets, destination preferences and history are encrypted together using AES-256-GCM with a random salt/nonce and scrypt-derived key. The passphrase is held only in app memory; restarting or locking requires it again. There is no passphrase recovery. Secrets are never returned by the profiles API or saved in browser local storage. Import fields are cleared after saving.
 
-Host key pinning happens before SSH authentication. The app uses a random process-scoped HttpOnly SameSite=Strict cookie, exact loopback Host/Origin checks, required custom mutation headers, a restrictive content security policy, and loopback-only binding. This is a single-user local tool; it is not a multi-user or Internet-facing server. Other processes running as your OS user and a compromised browser/OS are outside its protection. Close/lock the app when finished.
+Host key pinning happens before SSH authentication. The app uses a random process-scoped HttpOnly SameSite=Strict cookie, exact loopback Host/Origin checks, required custom mutation headers, and a restrictive content security policy. The native server and the Compose port are reachable from host loopback by default. The app is designed for one local user. Other processes running as your OS user and a compromised browser or OS are outside its protection. Lock the vault when finished.
 
 ## Development and validation
 
