@@ -1,0 +1,4 @@
+node_modules/
+.dockport/
+*.log
+.env

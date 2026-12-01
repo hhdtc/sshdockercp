@@ -1,0 +1,97 @@
+# DockPort
+
+A local Node.js web app for verified SSH connections, SFTP browsing and recoverable Docker project updates. Run it on your workstation or on the SSH host itself.
+
+## Run
+
+Requires Node.js 22+.
+
+```sh
+npm ci
+npm start
+```
+
+Open **http://127.0.0.1:3210**. Create a vault passphrase, add or import a connection, and connect. First use reports the server fingerprint without sending authentication credentials. Verify it through your administrator or server console before trusting it. For example, the server administrator can run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256` for an Ed25519 host key; verify the key type actually offered by the server.
+
+The server binds only to IPv4 loopback. `PORT` changes the port. The encrypted vault defaults to `~/.dockport/vault.json`; `DOCKPORT_DATA` overrides its directory. Do not put this directory in a public or shared folder. On Windows, keep it in your private user profile with restricted NTFS permissions. `.dockport/` is ignored by Git for local development.
+
+When running on the remote host, use SSH port forwarding rather than exposing the server:
+
+```sh
+ssh -L 3210:127.0.0.1:3210 deploy@your-host
+```
+
+Start the Node app there, then open http://127.0.0.1:3210 on your workstation. A connection profile targeting `127.0.0.1` can connect the app to that same host.
+
+## Import credentials
+
+The Connections screen imports an OpenSSH/PEM private key file or a JSON object. Review the form, then save it to encrypt it. Example (use your real values locally):
+
+```json
+{
+  "name": "PHP production",
+  "host": "server.example.com",
+  "port": 22,
+  "username": "deploy",
+  "privateKey": "-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----",
+  "passphrase": "optional key passphrase",
+  "fingerprint": "SHA256:verified-host-key-fingerprint"
+}
+```
+
+Use `password` instead of `privateKey` for password authentication. Import files remain on your computer; the app does not delete them. Keep their plaintext copies secure. PuTTY PPK keys must first be converted to OpenSSH. SSH config files, agents, certificates and keyboard-interactive authentication are not implemented.
+
+## Deploy a PHP update
+
+1. Enable application maintenance mode and pause cron, queue workers and all writes to the project directory. Back up your database separately if your release changes it.
+2. Connect to the host and select a running container. Its status and image are shown in the selector.
+3. Select an existing absolute project directory, such as `/var/www/html`. This selection is remembered per host and full container ID, including across app restarts. A recreated container needs a new selection.
+4. Choose files or a folder and review the destination. A folder selection **includes the selected top-level directory**: selecting `myproject` uploads `myproject/index.php` under the destination. To update `html/index.php`, choose `index.php` directly, or select the folder and target the appropriate parent. Empty directories are not uploaded.
+5. Review and deploy. Matching files are overwritten; files absent from the upload are retained. Limits: 2,000 files, 100 MB per file, 512 MB per request.
+6. Refresh history to check the result. Verify your PHP app and clear/reload OPcache as appropriate before ending maintenance mode.
+
+The SSH host needs Linux/POSIX `sh`, `flock`, `tar`, `nohup`, Docker CLI, and permission to use Docker without an interactive sudo prompt. The container needs `sh`, `cp -a`, `mv`, `find`, `readlink -f`, `stat -c`, `chown` and `chmod`, and must allow root `docker exec`. GNU/Linux and common Alpine containers are intended targets; Windows containers are not supported.
+
+## What happens
+
+- Files travel over SFTP to a random mode-0700 `/tmp/dockport-<transaction>/payload` directory on the SSH host.
+- Before changing the container, the app saves a Docker tar archive of the complete destination to **`$HOME/.dockport-recovery/<transaction>/backup.tar`** on that host. It validates that the archive can be listed. Keeping it outside `/tmp` avoids ordinary temporary-directory cleanup.
+- The container's current project is cloned with `cp -a` to a sibling `.dockport-next-<transaction>` directory. `docker cp` overlays the staged files. Existing file ownership and modes are restored for overwritten files; new files use the project root owner and mode 0644, and new directories use that owner and mode 0755. Unchanged files retain their original metadata. Extended ACLs, capabilities and application-specific metadata need independent verification.
+- Two directory renames move the previous directory to `.dockport-old-<transaction>` and the prepared directory to the destination. If the second rename fails normally, the script immediately restores the previous directory. A release marker prevents rollback against an unrelated later release.
+- A detached host-side script survives SSH or browser disconnection after staging. A lock serializes DockPort mutations for that SSH user. History records phases, logs, and the location of the recovery script.
+
+Docker copy behavior follows the [official Docker documentation](https://docs.docker.com/reference/cli/docker/container/cp/).
+
+## Rollback and recovery
+
+Use **Roll back** in deployment history, newest deployment first for each destination. It moves the current directory to `.dockport-replaced-<transaction>` and restores `.dockport-old-<transaction>`. Files added by the update disappear from the restored directory. The replaced tree remains available for manual inspection. A repeated rollback fails safely.
+
+If the app is unavailable, SSH to the same host as the same user and run:
+
+```sh
+sh "$HOME/.dockport-recovery/TRANSACTION_ID/rollback.sh"
+```
+
+The same folder holds `manifest.json`, `operation.log`, `phase`, and `backup.tar`. If the container was deleted/recreated or the retained sibling was removed, the script cannot restore it; an administrator must restore the tar archive to the correct replacement container after reviewing the manifest. Keep an independent off-host backup for host/disk loss. Backups are sensitive project data; restrict access and use encrypted storage as appropriate.
+
+**No deployment process can guarantee nothing goes wrong.** The switch uses two renames, not an atomic exchange. There is a short interval with no destination, and a host crash or forced process kill during that interval can require the recovery script. Concurrent requests/writers can see inconsistent files or lose writes; maintenance mode is required. Database changes, external services, migrations, PHP caches, open file handles and filesystem changes made by another tool are not rolled back. There is no automatic application health check or automatic rollback based on HTTP health.
+
+Mount points (including ancestors and descendants of mounts), symlinked paths, symlinks inside the project, and special files are rejected. For bind-mounted PHP projects, use a dedicated release-directory/symlink deployment strategy; this app deliberately refuses those updates. These checks cannot protect against an administrator changing mounts or files concurrently. Do not run independent deployment tools or multiple SSH users against the same project concurrently.
+
+Backups, staging directories and retained trees are **not automatically deleted**. Budget disk space for the full project archive and a complete in-container copy, plus uploads. Keep recovery files until the release is verified. Clean up only specific reviewed transaction paths later; deleting a retained tree removes that rollback point. This tool is suitable for controlled deployments, and should be validated on a disposable copy of your own PHP container before production use.
+
+## Credential and browser security
+
+Saved connection details, secrets, destination preferences and history are encrypted together using AES-256-GCM with a random salt/nonce and scrypt-derived key. The passphrase is held only in app memory; restarting or locking requires it again. There is no passphrase recovery. Secrets are never returned by the profiles API or saved in browser local storage. Import fields are cleared after saving.
+
+Host key pinning happens before SSH authentication. The app uses a random process-scoped HttpOnly SameSite=Strict cookie, exact loopback Host/Origin checks, required custom mutation headers, a restrictive content security policy, and loopback-only binding. This is a single-user local tool; it is not a multi-user or Internet-facing server. Other processes running as your OS user and a compromised browser/OS are outside its protection. Close/lock the app when finished.
+
+## Development and validation
+
+```sh
+npm run check
+npm test
+npm audit
+```
+
+Tests cover authenticated encryption, path/shell validation, local HTTP security and encrypted persistence across restarts, actual SSH handshake pinning, and deployment/rollback against a filesystem-backed Docker stand-in with injected backup/copy/switch failures. Windows tests need Git Bash; Linux tests use `/bin/bash`. The Docker stand-in is not a real Docker daemon and cannot validate overlay filesystems, mount behavior or real application health.
