@@ -3,7 +3,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --omit=optional --ignore-scripts \
-    && install -d -m 0700 -o node -g node /var/lib/sshdockercp
+    && install -d -m 0700 -o node -g node /var/lib/sshdockercp /var/lib/sshdockercp/uploads
 
 COPY server.js ./
 COPY lib/ ./lib/
