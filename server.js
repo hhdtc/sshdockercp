@@ -37,7 +37,13 @@ async function save() {
   saveQueue=operation.catch(()=>{});await operation;
 }
 function unlocked() { if(!vault) throw Error('Unlock your vault first'); }
-function connected() {unlocked(); if(!active) throw Error('Connect to a host first'); return active;}
+function connected(req, requireExpected=false) {
+  unlocked(); if(!active) throw Error('Connect to a host first');
+  const expected=req?.headers['x-dockport-host'] || req?.query?.profile;
+  if(requireExpected&&!expected)throw Error('Reload the workspace before deploying: the expected host is missing.');
+  if(expected&&expected!==active.profile.id)throw Error('The connected host changed in another tab. Reload the workspace and review the destination.');
+  return active;
+}
 async function exclusive(fn) {if(busy) throw Error('An operation is already in progress');busy=true;try{return await fn();}finally{busy=false;}}
 app.get('/api/bootstrap',async(req,res)=>res.json({exists:await fs.access(vaultFile).then(()=>true,()=>false),unlocked:!!vault,connected:active?.profile.id||null,busy}));
 let failures=0, nextUnlock=0;
@@ -69,20 +75,20 @@ app.post('/api/connect',async(req,res)=>exclusive(async()=>{
   const client=await connect(p);active?.client.end();active={client,profile:p};client.on('close',()=>{if(active?.client===client) active=null;});res.json({ok:true});
 }));
 app.get('/api/browse',async(req,res)=>{
-  const {client}=connected(),s=await sftp(client);try{
+  const {client}=connected(req),s=await sftp(client);try{
     const dir=String(req.query.path||'/');if(!dir.startsWith('/')||dir.includes('\0')) throw Error('Invalid path');
     const list=await call(s,'readdir',dir);res.json(list.map(f=>({name:f.filename,directory:(f.attrs.mode&0o170000)===0o040000,symlink:(f.attrs.mode&0o170000)===0o120000,size:f.attrs.size,modified:f.attrs.mtime})).sort((a,b)=>Number(b.directory)-Number(a.directory)||a.name.localeCompare(b.name)));
   }finally{s.end();}
 });
 app.get('/api/download',async(req,res)=>{
-  const {client}=connected(),s=await sftp(client);const target=String(req.query.path||'');if(!target.startsWith('/')||target.includes('\0')) {s.end();throw Error('Invalid path');}
+  const {client}=connected(req),s=await sftp(client);const target=String(req.query.path||'');if(!target.startsWith('/')||target.includes('\0')) {s.end();throw Error('Invalid path');}
   const stat=await call(s,'stat',target);if((stat.mode&0o170000)!==0o100000) {s.end();throw Error('Select a regular file');}
   res.attachment(path.posix.basename(target));const stream=s.createReadStream(target);stream.on('error',e=>res.destroy(e));res.on('close',()=>{stream.destroy();s.end();});stream.pipe(res);
 });
 app.get('/api/containers',async(req,res)=>{
-  const {client}=connected();const out=await exec(client,"docker ps -a --no-trunc --format '{{json .}}'");res.json(out.trim()?out.trim().split('\n').map(JSON.parse):[]);
+  const {client}=connected(req);const out=await exec(client,"docker ps -a --no-trunc --format '{{json .}}'");res.json(out.trim()?out.trim().split('\n').map(JSON.parse):[]);
 });
-app.get('/api/state',(req,res)=>{const a=connected();res.json({jobs:vault.jobs.filter(j=>j.profile===a.profile.id),destinations:vault.destinations,busy});});
+app.get('/api/state',(req,res)=>{const a=connected(req);res.json({jobs:vault.jobs.filter(j=>j.profile===a.profile.id),destinations:vault.destinations,busy});});
 
 const uploadDir=path.join(data,'uploads');await fs.mkdir(uploadDir,{recursive:true,mode:0o700});
 const storage={
@@ -90,10 +96,10 @@ const storage={
   _removeFile(req,file,done){fs.rm(file.path,{force:true}).then(()=>done(),done);}
 };
 const upload=multer({storage,limits:{files:2000,fileSize:100*1024*1024,fields:5,fieldSize:1024*1024}});
-async function uploadFiles(req,res,next){try{connected();if(busy||uploadBusy)throw Error('Another upload or operation is running');uploadBusy=true;upload.array('files',2000)(req,res,async error=>{if(error){uploadBusy=false;await Promise.all((req.files||[]).map(f=>fs.rm(f.path,{force:true})));next(error);}else next();});}catch(e){next(e);}}
+async function uploadFiles(req,res,next){try{connected(req,true);if(busy||uploadBusy)throw Error('Another upload or operation is running');uploadBusy=true;upload.array('files',2000)(req,res,async error=>{if(error){uploadBusy=false;await Promise.all((req.files||[]).map(f=>fs.rm(f.path,{force:true})));next(error);}else next();});}catch(e){next(e);}}
 app.post('/api/deploy',uploadFiles,async(req,res)=>{
   try{await exclusive(async()=>{
-    const {client,profile}=connected();const dest=destination(req.body.dest),container=String(req.body.container||'');
+    const {client,profile}=connected(req);const dest=destination(req.body.dest),container=String(req.body.container||'');
     if(!/^[a-f0-9]{64}$/.test(container)) throw Error('Select a container');
     if(req.body.confirm!=='BACKUP AND DEPLOY') throw Error('Deployment confirmation is required');
     const names=JSON.parse(req.body.paths||'[]');if(!req.files?.length||names.length!==req.files.length) throw Error('Select files or a folder');
@@ -121,13 +127,13 @@ app.post('/api/deploy',uploadFiles,async(req,res)=>{
   });}finally{uploadBusy=false;await Promise.all((req.files||[]).map(f=>fs.rm(f.path,{force:true})));}
 });
 app.post('/api/jobs/:id/refresh',async(req,res)=>{
-  const {client,profile}=connected();const job=vault.jobs.find(j=>j.id===req.params.id&&j.profile===profile.id);if(!job) throw Error('Unknown deployment');const p=paths(job.id,job.dest);
+  const {client,profile}=connected(req);const job=vault.jobs.find(j=>j.id===req.params.id&&j.profile===profile.id);if(!job) throw Error('Unknown deployment');const p=paths(job.id,job.dest);
   const recovery=job.recovery||p.root;
   const out=await exec(client,`if test -f ${q(recovery+'/phase')}; then cat ${q(recovery+'/phase')}; else printf 'preparing\\n'; fi; tail -c 8000 ${q(recovery+'/operation.log')} 2>/dev/null || true`);
   const [phase,...logs]=out.split('\n');job.status=phase;job.log=logs.join('\n');await save();res.json(job);
 });
 app.post('/api/jobs/:id/rollback',async(req,res)=>exclusive(async()=>{
-  const {client,profile}=connected();const job=vault.jobs.find(j=>j.id===req.params.id&&j.profile===profile.id);if(!job) throw Error('Unknown deployment');
+  const {client,profile}=connected(req,true);const job=vault.jobs.find(j=>j.id===req.params.id&&j.profile===profile.id);if(!job) throw Error('Unknown deployment');
   if(req.body.confirm!=='ROLL BACK') throw Error('Confirm rollback');
   // Only the newest non-rolled-back transaction for a destination may be restored.
   const latest=vault.jobs.find(j=>j.profile===profile.id&&j.container===job.container&&j.dest===job.dest&&!['rolled-back','failed','preparing','needs-attention'].includes(j.status));

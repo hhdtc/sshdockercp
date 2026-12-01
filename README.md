@@ -2,6 +2,12 @@
 
 A local Node.js web app for verified SSH connections, SFTP browsing and recoverable Docker project updates. Run it on your workstation or on the SSH host itself.
 
+## Host workspace
+
+Saved hosts appear in the searchable left sidebar, with separate saved, connecting, connected and failed states. Click a host to connect, then use **Deploy files**, **Host files** or **Connections** in its workspace. Switching hosts clears selected uploads and the previous host's container, file listing and deployment history. Destinations are recalled for the selected host/container. Requests from a stale browser tab are rejected if another tab changed the SSH connection.
+
+The interface follows the project-local [UI/UX Pro Max skill](.agents/skills/ui-ux-pro-max/SKILL.md) from [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill). Its developer-tool guidance is recorded in [the design system](design-system/sshdockercp/MASTER.md): dark minimal surfaces, explicit navigation states, self-hosted IBM Plex Sans / JetBrains Mono, SVG icons and responsive layouts. The bundled skill includes its upstream license and revision and is available to Codex on subsequent turns.
+
 ## Run
 
 Requires Node.js 22+.

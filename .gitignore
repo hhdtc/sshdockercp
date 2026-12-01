@@ -19,3 +19,5 @@ vault.json.*
 .aws/
 .ssh/
 uploads/
+__pycache__/
+*.py[cod]
