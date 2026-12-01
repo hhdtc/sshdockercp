@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+node scripts/check-secrets.mjs --staged
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner .
+elif test -f .dockport/tools/gitleaks/gitleaks.exe; then
+  .dockport/tools/gitleaks/gitleaks.exe git --pre-commit --staged --redact --no-banner .
+fi

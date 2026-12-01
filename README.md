@@ -1,4 +1,4 @@
-# DockPort
+# sshdockercp
 
 A local Node.js web app for verified SSH connections, SFTP browsing and recoverable Docker project updates. Run it on your workstation or on the SSH host itself.
 
@@ -58,7 +58,7 @@ The SSH host needs Linux/POSIX `sh`, `flock`, `tar`, `nohup`, Docker CLI, and pe
 - Before changing the container, the app saves a Docker tar archive of the complete destination to **`$HOME/.dockport-recovery/<transaction>/backup.tar`** on that host. It validates that the archive can be listed. Keeping it outside `/tmp` avoids ordinary temporary-directory cleanup.
 - The container's current project is cloned with `cp -a` to a sibling `.dockport-next-<transaction>` directory. `docker cp` overlays the staged files. Existing file ownership and modes are restored for overwritten files; new files use the project root owner and mode 0644, and new directories use that owner and mode 0755. Unchanged files retain their original metadata. Extended ACLs, capabilities and application-specific metadata need independent verification.
 - Two directory renames move the previous directory to `.dockport-old-<transaction>` and the prepared directory to the destination. If the second rename fails normally, the script immediately restores the previous directory. A release marker prevents rollback against an unrelated later release.
-- A detached host-side script survives SSH or browser disconnection after staging. A lock serializes DockPort mutations for that SSH user. History records phases, logs, and the location of the recovery script.
+- A detached host-side script survives SSH or browser disconnection after staging. A lock serializes sshdockercp mutations for that SSH user. History records phases, logs, and the location of the recovery script.
 
 Docker copy behavior follows the [official Docker documentation](https://docs.docker.com/reference/cli/docker/container/cp/).
 
@@ -92,6 +92,16 @@ Host key pinning happens before SSH authentication. The app uses a random proces
 npm run check
 npm test
 npm audit
+npm run secrets:check
+npm run setup:hooks
 ```
 
 Tests cover authenticated encryption, path/shell validation, local HTTP security and encrypted persistence across restarts, actual SSH handshake pinning, and deployment/rollback against a filesystem-backed Docker stand-in with injected backup/copy/switch failures. Windows tests need Git Bash; Linux tests use `/bin/bash`. On Linux with a Docker daemon, `DOCKPORT_DOCKER_TEST=1 npm test` also runs a disposable real-container test that checks overwrites, unchanged files, permission/ownership preservation, stale rollback protection and restoration. GitHub Actions enables this real-container test. It pulls Alpine and deletes only the disposable container it creates. Application health still requires verification with your own PHP project.
+
+### Keeping credentials out of Git
+
+The ignore rules exclude vaults, `.env` files, private key files, common credential JSON files, SSH/AWS directories and local uploads. Keep imported credentials in the app's private data directory, never in source files. `npm run setup:hooks` enables this clone's versioned pre-commit hook: it checks the complete staged index for sensitive filenames and credential patterns and also runs Gitleaks when installed. GitHub Actions checks indexed files and full Git history. `npm run secrets:check` runs the built-in check manually. The passwords in tests are deliberate dummy fixtures, and the documentation key is a placeholder; the SSH test generates a disposable private key in memory.
+
+Secret detection is an additional safeguard, not proof that every possible credential can be recognized. Review staged changes before committing; never bypass the hook to commit a real credential. If a credential ever reaches Git history, revoke/rotate it and remove it from history before publishing.
+
+The public project name is `sshdockercp`. Internal `.dockport` data paths and `DOCKPORT_*` environment variables remain stable so existing vaults and deployment recovery paths continue to work.

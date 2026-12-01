@@ -137,5 +137,5 @@ app.post('/api/jobs/:id/rollback',async(req,res)=>exclusive(async()=>{
 app.use(express.static(path.join(base,'public')));
 app.use((error,req,res,next)=>{console.error(error.message);if(!res.headersSent)res.status(400).json({error:error.message,fingerprint:error.fingerprint});});
 const port=Number(process.env.PORT||3210);
-const server=app.listen(port,'127.0.0.1',()=>console.log(`DockPort: http://127.0.0.1:${port}\nEncrypted vault: ${vaultFile}`));
+const server=app.listen(port,'127.0.0.1',()=>console.log(`sshdockercp: http://127.0.0.1:${port}\nEncrypted vault: ${vaultFile}`));
 server.requestTimeout=30*60*1000;

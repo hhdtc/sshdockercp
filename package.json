@@ -1,1 +1,21 @@
-{"name":"dockport","version":"1.0.0","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"start":"node server.js","test":"node --test","check":"node --check server.js && node --check public/app.js"},"dependencies":{"express":"^5.1.0","multer":"^2.0.2","ssh2":"^1.17.0"}}
+{
+  "name": "sshdockercp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "check": "node --check server.js && node --check public/app.js",
+    "secrets:check": "node scripts/check-secrets.mjs --history",
+    "setup:hooks": "git config core.hooksPath .githooks"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "ssh2": "^1.17.0"
+  }
+}
