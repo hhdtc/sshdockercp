@@ -12,3 +12,5 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+        env:
+          DOCKPORT_DOCKER_TEST: '1'
