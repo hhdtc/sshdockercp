@@ -5,8 +5,14 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>sshdockercp — Host workspace</title>
+    <link rel="stylesheet" href="/terminal-assets/xterm.css" />
     <link rel="stylesheet" href="/style.css" />
-    <script src="/app.js" defer></script>
+    <script
+      id="app-script"
+      nonce="__TERMINAL_STYLE_NONCE__"
+      src="/app.js"
+      defer
+    ></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to workspace</a>
@@ -156,6 +162,11 @@
               <svg class="icon" aria-hidden="true">
                 <use href="/icons.svg#folder" /></svg
               >Host files</button
+            ><button class="workspace-tab" data-tab="terminal">
+              <svg class="icon" aria-hidden="true">
+                <use href="/icons.svg#terminal" />
+              </svg>
+              Terminal</button
             ><button class="workspace-tab" data-tab="hosts">
               <svg class="icon" aria-hidden="true">
                 <use href="/icons.svg#settings" /></svg
@@ -422,10 +433,7 @@
             <div class="page-heading">
               <div>
                 <h2>Host files</h2>
-                <p>
-                  Explore your server over SFTP. Open a directory or download a
-                  file.
-                </p>
+                <p>Browse and manage files on the connected SSH host.</p>
               </div>
               <span class="tag">SFTP EXPLORER</span>
             </div>
@@ -440,6 +448,27 @@
                   Parent directory
                 </button>
               </form>
+              <div class="sftp-toolbar">
+                <button
+                  id="sftp-new-folder"
+                  class="secondary"
+                  type="button"
+                  disabled
+                >
+                  New folder
+                </button>
+                <label class="file-button" for="sftp-upload"
+                  >Upload files</label
+                >
+                <input
+                  id="sftp-upload"
+                  class="visually-hidden"
+                  type="file"
+                  multiple
+                  disabled
+                />
+              </div>
+              <p id="sftp-status" class="help" role="status" hidden></p>
               <div id="browser" class="empty">
                 <svg class="icon" aria-hidden="true">
                   <use href="/icons.svg#folder" />
@@ -449,6 +478,37 @@
                   Connect to a host, then open a directory to browse its files.
                 </p>
               </div>
+            </section>
+          </section>
+          <section id="tab-terminal" hidden>
+            <div class="page-heading">
+              <div>
+                <h2>SSH terminal</h2>
+                <p>Open an interactive shell on the connected host.</p>
+              </div>
+              <div class="button-row">
+                <button id="terminal-open" type="button" class="primary">
+                  Open terminal
+                </button>
+                <button
+                  id="terminal-close"
+                  type="button"
+                  class="secondary"
+                  hidden
+                >
+                  Disconnect
+                </button>
+              </div>
+            </div>
+            <section class="terminal-card card">
+              <p id="terminal-status" role="status">
+                No terminal session open.
+              </p>
+              <div
+                id="terminal-screen"
+                aria-label="Interactive SSH terminal"
+                hidden
+              ></div>
             </section>
           </section>
           <section id="tab-hosts" hidden>
@@ -636,6 +696,24 @@
         ><span>SSH · SFTP · Docker</span>
       </footer>
     </div>
+    <dialog id="sftp-dialog" aria-labelledby="sftp-dialog-title">
+      <h2 id="sftp-dialog-title"></h2>
+      <p id="sftp-dialog-detail"></p>
+      <form method="dialog">
+        <div id="sftp-name-field">
+          <label for="sftp-name" id="sftp-name-label">Name</label>
+          <input id="sftp-name" required spellcheck="false" />
+        </div>
+        <div class="button-row">
+          <button class="secondary" value="cancel" formnovalidate>
+            Cancel
+          </button>
+          <button id="sftp-confirm" class="primary" value="confirm">
+            Save
+          </button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="delete-record-dialog" aria-labelledby="delete-record-title">
       <h2 id="delete-record-title">Delete deployment record?</h2>
       <p id="delete-record-detail"></p>

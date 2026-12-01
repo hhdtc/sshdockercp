@@ -8,10 +8,13 @@ import { pipeline } from 'node:stream/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { seal, unseal, relative, destination, quote as q } from './lib/security.js';
 import { connect, exec, sftp, call } from './lib/ssh.js';
 import { paths, deployScript, rollbackScript } from './lib/deploy.js';
 import { containerDirectoryCommand, containerDirectoryPath, directorySelectionError, intersectsMount } from './lib/container-directories.js';
+import { remoteFilePath, remoteFileName, requireMissing, uploadRemoteFile } from './lib/sftp-files.js';
+import { installTerminal } from './lib/terminal.js';
 
 const base=path.dirname(fileURLToPath(import.meta.url));
 const data=path.resolve(process.env.DOCKPORT_DATA || path.join(os.homedir(),'.dockport'));
@@ -20,15 +23,24 @@ const vaultFile=path.join(data,'vault.json');
 let vault=null, passphrase=null, active=null, busy=false;
 let uploadBusy=false, saveQueue=Promise.resolve();
 const session=randomBytes(32).toString('hex');
+const loopbackHost = host => /^127\.0\.0\.1:\d+$/.test(host || '');
+const hasSession = headers => headers.cookie?.split(';').some(value => value.trim() === `dockport=${session}`);
 const app=express(); app.disable('x-powered-by');
 app.use((req,res,next)=>{
-  res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"});
   const host=req.headers.host;
-  if(!/^127\.0\.0\.1:\d+$/.test(host||'')) return res.status(403).json({error:'Access the app through 127.0.0.1.'});
+  if(!loopbackHost(host)) return res.status(403).json({error:'Access the app through 127.0.0.1.'});
+  const nonce = randomBytes(16).toString('base64');
+  res.locals.styleNonce = nonce;
+  res.set({
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': `default-src 'self'; style-src 'self' 'nonce-${nonce}'; script-src 'self'; connect-src 'self' ws://${host}; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`,
+  });
   if(req.headers.origin && req.headers.origin!==`http://${host}`) return res.status(403).json({error:'Foreign origin denied'});
   if(req.method!=='GET' && req.headers['x-dockport']!=='1') return res.status(403).json({error:'Missing request header'});
   if(req.path==='/api/bootstrap') {res.cookie('dockport',session,{httpOnly:true,sameSite:'strict',path:'/'});return next();}
-  if(req.path.startsWith('/api/') && !req.headers.cookie?.split(';').some(v=>v.trim()===`dockport=${session}`)) return res.status(401).json({error:'Reload the application'});
+  if(req.path.startsWith('/api/') && !hasSession(req.headers)) return res.status(401).json({error:'Reload the application'});
   next();
 });
 app.use(express.json({limit:'2mb'}));
@@ -139,15 +151,46 @@ app.post('/api/connect',async(req,res)=>exclusive(async()=>{
 }));
 app.get('/api/browse',async(req,res)=>{
   const {client}=connected(req),s=await sftp(client);try{
-    const dir=String(req.query.path||'/');if(!dir.startsWith('/')||dir.includes('\0')) throw Error('Invalid path');
-    const list=await call(s,'readdir',dir);res.json(list.map(f=>({name:f.filename,directory:(f.attrs.mode&0o170000)===0o040000,symlink:(f.attrs.mode&0o170000)===0o120000,size:f.attrs.size,modified:f.attrs.mtime})).sort((a,b)=>Number(b.directory)-Number(a.directory)||a.name.localeCompare(b.name)));
+    const dir = remoteFilePath(req.query.path ?? '/', { allowRoot: true });
+    const list = await call(s,'readdir',dir);
+    res.json(list.filter(f => f.filename !== '.' && f.filename !== '..').map(f=>({name:f.filename,directory:(f.attrs.mode&0o170000)===0o040000,symlink:(f.attrs.mode&0o170000)===0o120000,regular:(f.attrs.mode&0o170000)===0o100000,size:f.attrs.size,modified:f.attrs.mtime})).sort((a,b)=>Number(b.directory)-Number(a.directory)||a.name.localeCompare(b.name)));
   }finally{s.end();}
 });
 app.get('/api/download',async(req,res)=>{
-  const {client}=connected(req),s=await sftp(client);const target=String(req.query.path||'');if(!target.startsWith('/')||target.includes('\0')) {s.end();throw Error('Invalid path');}
-  const stat=await call(s,'stat',target);if((stat.mode&0o170000)!==0o100000) {s.end();throw Error('Select a regular file');}
-  res.attachment(path.posix.basename(target));const stream=s.createReadStream(target);stream.on('error',e=>res.destroy(e));res.on('close',()=>{stream.destroy();s.end();});stream.pipe(res);
+  const { client } = connected(req);
+  const target = remoteFilePath(req.query.path);
+  const channel = await sftp(client);
+  try {
+    const stat = await call(channel, 'stat', target);
+    if ((stat.mode & 0o170000) !== 0o100000) throw Error('Select a regular file');
+    res.attachment(path.posix.basename(target));
+    res.set('Content-Length', String(stat.size));
+    await pipeline(channel.createReadStream(target), res);
+  } finally {
+    channel.end();
+  }
 });
+app.post('/api/files/action', (req, res) => exclusive(async () => {
+  const { client } = connected(req, true);
+  if (uploadBusy) throw Error('Wait for the current upload.');
+  const { operation, confirm } = req.body;
+  const target = remoteFilePath(req.body.path);
+  const channel = await sftp(client);
+  try {
+    if (operation === 'mkdir') await call(channel, 'mkdir', target, { mode: 0o755 });
+    else if (operation === 'rename') {
+      const destination = remoteFilePath(req.body.destination);
+      await requireMissing(channel, destination);
+      await call(channel, 'rename', target, destination);
+    } else if (operation === 'delete' && confirm === true) {
+      const stat = await call(channel, 'lstat', target);
+      await call(channel, (stat.mode & 0o170000) === 0o040000 ? 'rmdir' : 'unlink', target);
+    } else throw Error('Unknown or unconfirmed file operation.');
+    res.json({ ok: true });
+  } finally {
+    channel.end();
+  }
+}));
 app.get('/api/containers',async(req,res)=>{
   const {client}=connected(req);const out=await exec(client,"docker ps -a --no-trunc --format '{{json .}}'");res.json(out.trim()?out.trim().split('\n').map(JSON.parse):[]);
 });
@@ -240,6 +283,40 @@ const storage={
 };
 const upload=multer({storage,limits:{files:2000,fileSize:100*1024*1024,fields:5,fieldSize:1024*1024}});
 async function uploadFiles(req,res,next){try{connected(req,true);if(busy||uploadBusy)throw Error('Another upload or operation is running');uploadBusy=true;upload.array('files',2000)(req,res,async error=>{if(error){uploadBusy=false;await Promise.all((req.files||[]).map(f=>fs.rm(f.path,{force:true})));next(error);}else next();});}catch(e){next(e);}}
+app.post('/api/files/upload', uploadFiles, async (req, res) => {
+  try {
+    await exclusive(async () => {
+      const { client } = connected(req, true);
+      const folder = remoteFilePath(req.body.path, { allowRoot: true });
+      const names = JSON.parse(req.body.names || '[]');
+      if (!Array.isArray(names) || !req.files?.length || names.length !== req.files.length)
+        throw Error('Choose files to upload.');
+      const targets = names.map(name => path.posix.join(folder, remoteFileName(name)));
+      if (new Set(targets).size !== targets.length) throw Error('Duplicate upload names.');
+      const channel = await sftp(client);
+      let uploaded = 0;
+      try {
+        for (const target of targets) await requireMissing(channel, target);
+        for (const [index, target] of targets.entries()) {
+          await uploadRemoteFile(channel, req.files[index].path, target);
+          uploaded++;
+        }
+        res.json({ uploaded });
+      } catch (error) {
+        if (!uploaded) throw error;
+        res.json({ uploaded, error: error.message });
+      } finally {
+        channel.end();
+      }
+    });
+  } finally {
+    try {
+      await Promise.all((req.files || []).map(file => fs.rm(file.path, { force: true })));
+    } finally {
+      uploadBusy = false;
+    }
+  }
+});
 app.post('/api/deploy',uploadFiles,async(req,res)=>{
   try{await exclusive(async()=>{
     const {client,profile}=connected(req);const dest=destination(req.body.dest),container=String(req.body.container||'');
@@ -283,9 +360,31 @@ app.post('/api/jobs/:id/rollback',async(req,res)=>exclusive(async()=>{
   if(latest?.id!==job.id) throw Error('Roll back newer deployments for this destination first');
   const p=paths(job.id,job.dest);await exec(client,`sh ${q((job.recovery||p.root)+'/rollback.sh')}`);job.status='rolled-back';await save();res.json(job);
 }));
+const require = createRequire(import.meta.url);
+const terminalLibrary = path.dirname(require.resolve('@xterm/xterm/package.json'));
+const fitLibrary = path.dirname(require.resolve('@xterm/addon-fit/package.json'));
+const terminalAssets = new Map([
+  ['xterm.mjs', path.join(terminalLibrary, 'lib/xterm.mjs')],
+  ['xterm.css', path.join(terminalLibrary, 'css/xterm.css')],
+  ['addon-fit.mjs', path.join(fitLibrary, 'lib/addon-fit.mjs')],
+]);
+app.get('/terminal-assets/:name', (req, res) => {
+  const asset = terminalAssets.get(req.params.name);
+  if (!asset) return res.sendStatus(404);
+  res.sendFile(asset);
+});
+app.get(['/', '/index.html'], async (req, res) => {
+  const html = await fs.readFile(path.join(base, 'public/index.html'), 'utf8');
+  res.type('html').send(html.replace('__TERMINAL_STYLE_NONCE__', res.locals.styleNonce));
+});
 app.use(express.static(path.join(base,'public')));
 app.use((error,req,res,next)=>{console.error(error.message);if(!res.headersSent)res.status(400).json({error:error.message,fingerprint:error.fingerprint});});
 const port=Number(process.env.PORT||3210);
 const bindAddress = process.env.DOCKPORT_BIND_ADDRESS || '127.0.0.1';
 const server=app.listen(port,bindAddress,()=>console.log(`sshdockercp: listening on ${bindAddress}:${port}\nEncrypted vault: ${vaultFile}`));
+installTerminal(server, (request, url) => {
+  const { host, origin } = request.headers;
+  return loopbackHost(host) && origin === `http://${host}` && hasSession(request.headers) &&
+    vault && active && url.searchParams.get('profile') === active.profile.id && active.client;
+});
 server.requestTimeout=30*60*1000;

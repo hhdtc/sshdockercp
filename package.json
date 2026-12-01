@@ -14,8 +14,11 @@
     "setup:hooks": "git config core.hooksPath .githooks"
   },
   "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "express": "^5.1.0",
     "multer": "^2.0.2",
-    "ssh2": "^1.17.0"
+    "ssh2": "^1.17.0",
+    "ws": "^8.23.1"
   }
 }

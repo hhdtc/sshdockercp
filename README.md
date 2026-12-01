@@ -4,9 +4,15 @@ A local Node.js web app for verified SSH connections, SFTP browsing and recovera
 
 ## Host workspace
 
-Saved hosts appear in the searchable left sidebar. Click a host to connect and open **Deploy files** or **Host files**. Use **Connection** or the host's settings button to update or delete its saved connection. **Add host** opens a separate page. Switching hosts clears selected uploads and the previous host's container, file listing and deployment history. The app remembers the deployment directory per host and container.
+Saved hosts appear in the searchable left sidebar. Click a host to connect, then open **Deploy files**, **Host files**, or **Terminal**. Use **Connection** or the host's settings button to update or delete its saved connection. **Add host** opens a separate page. The app remembers the deployment directory per host and container.
 
 The interface follows the project-local [UI/UX Pro Max skill](.agents/skills/ui-ux-pro-max/SKILL.md) from [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill). Its developer-tool guidance is recorded in [the design system](design-system/sshdockercp/MASTER.md): dark minimal surfaces, explicit navigation states, self-hosted IBM Plex Sans / JetBrains Mono, SVG icons and responsive layouts. The bundled skill includes its upstream license and revision and is available to Codex on subsequent turns.
+
+### SSH terminal and SFTP
+
+After connecting to a host, select **Terminal** and click **Open terminal** to start an interactive SSH shell with the saved user's permissions. The terminal supports interactive programs, Ctrl+C, and window resizing. Use **Disconnect** or type `exit` to close the shell. Switching hosts or locking the vault closes the terminal session.
+
+In **Host files**, enter an absolute path or open a folder. Click a file name to download it. Use **Upload files** or **New folder** to add items, **Rename** to change a name or move an item to an absolute path, and **Delete** to remove a file or empty folder after confirmation. Uploads and moves reject existing destinations.
 
 ## Run
 

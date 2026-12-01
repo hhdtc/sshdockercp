@@ -13,8 +13,12 @@ let hostId = null,
   isUnlocked = false;
 let currentView = null;
 let formHostId;
-const workspaceViews = ["deploy", "files", "hosts", "add-host"];
+const workspaceViews = ["deploy", "files", "terminal", "hosts", "add-host"];
 let browseVersion = 0;
+let sftpDirectory = null;
+let fileOperation = false;
+let terminalSession;
+let terminalGeneration = 0;
 const hostErrors = new Set(),
   remotePaths = new Map();
 
@@ -284,7 +288,7 @@ function renderConnectionActions() {
   $("connect-selected").hidden = connected;
   $("connect-selected").disabled = working || connectionBusy || profileBusy;
   $("delete-host").disabled = working || connectionBusy || profileBusy;
-  for (const name of ["files", "deploy"])
+  for (const name of ["files", "deploy", "terminal"])
     document.querySelector('[data-tab="' + name + '"]').disabled = !connected;
 }
 async function loadProfiles() {
@@ -295,6 +299,10 @@ async function loadProfiles() {
 }
 function resetHostWorkspace() {
   browseVersion++;
+  sftpDirectory = null;
+  setFileStatus("");
+  updateFileActions();
+  closeTerminal();
   containers = [];
   jobs = [];
   saved = {};
@@ -1254,6 +1262,182 @@ $("history-refresh").onclick = action(async () => {
   }
   if (context === hostId) await refreshHistory();
 });
+function setFileStatus(message) {
+  $("sftp-status").textContent = message;
+  $("sftp-status").hidden = !message;
+}
+
+function updateFileActions() {
+  const disabled = !hostId || !sftpDirectory || fileOperation;
+  $("sftp-new-folder").disabled = disabled;
+  $("sftp-upload").disabled = disabled;
+}
+
+async function changeRemoteFiles(operation) {
+  if (fileOperation) throw Error("Wait for the current file operation.");
+  fileOperation = true;
+  updateFileActions();
+  try {
+    return await operation();
+  } finally {
+    fileOperation = false;
+    updateFileActions();
+  }
+}
+
+async function editRemoteFile(kind, target, name = "") {
+  if (!sftpDirectory || fileOperation) return;
+  const context = hostId;
+  const folder = sftpDirectory;
+  const dialog = $("sftp-dialog");
+  const field = $("sftp-name");
+  const deleting = kind === "delete";
+  const creating = kind === "mkdir";
+  $("sftp-dialog-title").textContent = deleting
+    ? "Delete " + name + "?"
+    : creating
+      ? "New folder"
+      : "Rename or move";
+  $("sftp-dialog-detail").textContent = deleting
+    ? "Permanently remove " +
+      target +
+      " from the SSH host. Folders must be empty."
+    : creating
+      ? "Create a folder in " + folder
+      : "Enter a new name or an absolute destination path.";
+  $("sftp-name-field").hidden = deleting;
+  $("sftp-name-label").textContent = creating
+    ? "Folder name"
+    : "New name or path";
+  field.required = !deleting;
+  field.value = deleting || creating ? "" : name;
+  $("sftp-confirm").textContent = deleting
+    ? "Delete"
+    : creating
+      ? "Create folder"
+      : "Save";
+  $("sftp-confirm").className = deleting
+    ? "secondary danger-button"
+    : "primary";
+  dialog.returnValue = "";
+  dialog.showModal();
+  if (!deleting) field.select();
+  await new Promise((resolve) =>
+    dialog.addEventListener("close", resolve, { once: true }),
+  );
+  if (
+    dialog.returnValue !== "confirm" ||
+    hostId !== context ||
+    folder !== sftpDirectory
+  )
+    return;
+  const newName = field.value;
+  if (
+    !deleting &&
+    (newName === "." ||
+      newName === ".." ||
+      (newName.includes("/") && (creating || !newName.startsWith("/"))))
+  ) {
+    throw Error(
+      "Enter a single name or use an absolute path when moving an item.",
+    );
+  }
+  const newPath = newName.startsWith("/")
+    ? newName
+    : folder.replace(/\/$/, "") + "/" + newName;
+  await changeRemoteFiles(async () => {
+    await api("files/action", {
+      operation: kind,
+      path: creating ? newPath : target,
+      destination: kind === "rename" ? newPath : undefined,
+      confirm: deleting,
+    });
+    if (context !== hostId || folder !== sftpDirectory) return;
+    await browse();
+    setFileStatus(
+      deleting
+        ? "Deleted " + name + "."
+        : creating
+          ? "Folder created."
+          : "Item updated.",
+    );
+  });
+}
+
+$("sftp-new-folder").onclick = () =>
+  void action(() => editRemoteFile("mkdir"))();
+$("sftp-upload").onchange = action(async (event) => {
+  const files = [...event.target.files];
+  event.target.value = "";
+  const folder = sftpDirectory;
+  const context = hostId;
+  if (!files.length || !folder || !context) return;
+  const form = new FormData();
+  form.append("path", folder);
+  form.append("names", JSON.stringify(files.map((file) => file.name)));
+  for (const file of files) form.append("files", file);
+  await changeRemoteFiles(async () => {
+    setFileStatus("Uploading " + files.length + " file(s)…");
+    try {
+      const result = await api("files/upload", form);
+      if (context !== hostId || folder !== sftpDirectory) return;
+      await browse();
+      setFileStatus(
+        result.uploaded +
+          " file(s) uploaded." +
+          (result.error ? " Upload stopped: " + result.error : ""),
+      );
+    } catch (error) {
+      if (context === hostId && folder === sftpDirectory)
+        setFileStatus(error.message);
+    }
+  });
+});
+
+function closeTerminal() {
+  terminalGeneration++;
+  terminalSession?.dispose();
+  terminalSession = undefined;
+  $("terminal-screen").hidden = true;
+  $("terminal-open").disabled = false;
+  $("terminal-close").hidden = true;
+  $("terminal-status").textContent = "No terminal session open.";
+}
+
+$("terminal-open").onclick = async () => {
+  if (!hostId || selectedHostId !== hostId) return;
+  closeTerminal();
+  const generation = terminalGeneration;
+  const context = hostId;
+  $("terminal-open").disabled = true;
+  $("terminal-close").hidden = false;
+  $("terminal-status").textContent = "Opening SSH session…";
+  try {
+    const { openTerminal } = await import("/terminal-ui.js");
+    if (generation !== terminalGeneration || context !== hostId) return;
+    $("terminal-screen").hidden = false;
+    terminalSession = openTerminal(
+      context,
+      $("terminal-screen"),
+      (message, connected) => {
+        if (generation !== terminalGeneration) return;
+        $("terminal-status").textContent = message;
+        $("terminal-open").disabled = connected;
+        $("terminal-close").hidden = !connected;
+      },
+    );
+  } catch (error) {
+    if (generation !== terminalGeneration) return;
+    closeTerminal();
+    $("terminal-status").textContent =
+      "Couldn’t open the terminal: " + error.message;
+  }
+};
+$("terminal-close").onclick = () => {
+  closeTerminal();
+  $("terminal-open").focus();
+};
+
 async function browse() {
   if (!hostId) throw Error("Choose a host from the sidebar and connect first.");
   if (connectionBusy) throw Error("Wait for the host connection to finish.");
@@ -1263,10 +1447,13 @@ async function browse() {
   const list = await api("browse?path=" + encodeURIComponent(remote));
   if (context !== hostId || version !== browseVersion) return;
   remotePaths.set(context, remote);
+  sftpDirectory = remote;
+  setFileStatus("");
+  updateFileActions();
   const table = node("table", undefined, "file-table"),
     head = node("thead"),
     header = node("tr");
-  for (const name of ["NAME", "SIZE", "MODIFIED"])
+  for (const name of ["NAME", "SIZE", "MODIFIED", "ACTIONS"])
     header.append(node("th", name));
   head.append(header);
   table.append(head);
@@ -1285,7 +1472,7 @@ async function browse() {
       name.append(button);
     } else if (file.symlink)
       name.append(node("span", file.name + " (symlink)"));
-    else {
+    else if (file.regular) {
       const link = node("a", undefined, "file-link");
       link.append(icon("file"), node("span", file.name));
       link.href =
@@ -1295,11 +1482,30 @@ async function browse() {
         encodeURIComponent(full);
       link.download = file.name;
       name.append(link);
+    } else name.append(node("span", file.name));
+    const actions = node("td");
+    const controls = node("div", undefined, "sftp-row-actions");
+    for (const [label, kind] of [
+      ["Rename", "rename"],
+      ["Delete", "delete"],
+    ]) {
+      const button = node(
+        "button",
+        label,
+        "subtle" + (kind === "delete" ? " danger-button" : ""),
+      );
+      button.type = "button";
+      button.setAttribute("aria-label", label + " " + file.name);
+      button.onclick = () =>
+        void action(() => editRemoteFile(kind, full, file.name))();
+      controls.append(button);
     }
+    actions.append(controls);
     row.append(
       name,
       node("td", file.directory ? "—" : (file.size / 1024).toFixed(1) + " KB"),
       node("td", new Date(file.modified * 1000).toLocaleString()),
+      actions,
     );
     body.append(row);
   }
@@ -1320,7 +1526,7 @@ $("parent").onclick = action(async () => {
   await browse();
 });
 window.addEventListener("beforeunload", (event) => {
-  if (working) {
+  if (working || fileOperation) {
     event.preventDefault();
     event.returnValue = "";
   }

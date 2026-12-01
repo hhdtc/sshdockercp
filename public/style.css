@@ -1306,6 +1306,51 @@ input[type="checkbox"] {
   width: 16px;
   height: 16px;
 }
+.sftp-toolbar,
+.sftp-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.sftp-toolbar label:has(+ input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.file-table th:first-child {
+  width: 42%;
+}
+.file-table th:nth-child(2) {
+  width: 12%;
+}
+.file-table th:last-child {
+  width: 18%;
+}
+.sftp-row-actions .subtle {
+  min-height: 44px;
+}
+#sftp-dialog .button-row {
+  margin-top: 20px;
+}
+.terminal-card {
+  padding: 16px;
+  background: var(--nav);
+}
+#terminal-status {
+  font-size: 13px;
+}
+#terminal-screen {
+  height: clamp(280px, 58dvh, 700px);
+  margin-top: 12px;
+}
+#terminal-screen .xterm {
+  height: 100%;
+}
+@media (max-width: 700px) {
+  .workspace-tabs {
+    flex-wrap: wrap;
+  }
+}
 .file-table .file-link:hover {
   color: var(--accent);
 }
@@ -1945,9 +1990,12 @@ dialog .button-row {
     padding: 10px 6px;
   }
   .file-table th:first-child {
-    width: 70%;
+    width: 52%;
   }
   .file-table th:nth-child(2) {
+    width: 18%;
+  }
+  .file-table th:last-child {
     width: 30%;
   }
   .file-table th:nth-child(3),
